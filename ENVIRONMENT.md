@@ -32,7 +32,7 @@ python -m pip install uv==0.13.1
 uv sync --locked
 uv pip check
 uv run --locked python -m unittest discover -s tests -v
-uv run --locked python run_dataset.py
+uv run --locked python run_pipeline.py
 ```
 
 uv creates `.venv/` and can download Python 3.14.4 when that interpreter is
@@ -52,7 +52,7 @@ For the optional trained static-saliency baseline:
 ```bash
 uv sync --locked --extra static-saliency
 uv run --locked --extra static-saliency python -m Baselines.download_static_weights
-uv run --locked --extra static-saliency python Encoder/run_ablation_sweep.py --methods uniform gaze center static_saliency
+uv run --locked --extra static-saliency python -m Encoder.sweep --methods uniform gaze center static_saliency
 ```
 
 Git is required to obtain the pinned DeepGaze source. Checkpoints and datasets
@@ -86,28 +86,21 @@ guarantee bitwise identical training results. Native encoder setup remains
 in [Encoder/README.md](Encoder/README.md). Record those system inputs with
 published experiments.
 
-## Compatibility requirements exports
+## Updating dependencies
 
-`requirements.txt` is a generated snapshot of the base runtime with exact
-versions and hashes. `requirements-static-saliency.txt` is a complete snapshot
-including the optional baseline and its immutable Git revision. The latter
-omits pip hash mode because pip cannot hash-check a VCS dependency. Prefer
-`uv sync --locked` for reproduction: it also enforces the interpreter and
-isolated source-build constraints, which ordinary pip requirements do not.
-
-After an intentional dependency update, regenerate both files from the lock:
+Edit direct pins in `pyproject.toml`, then regenerate and check the lock. For a plain `pip` environment,
+export a requirements file from the lock when needed (`uv export --locked --no-emit-project -o requirements.txt`;
+add `--extra static-saliency --no-hashes` for the DeepGaze baseline). Prefer `uv sync --locked`: it also enforces
+the interpreter and isolated source-build constraints that pip requirements cannot.
 
 ```bash
 uv lock
-uv export --locked --no-emit-project --output-file requirements.txt
-uv export --locked --extra static-saliency --no-hashes --no-emit-project --output-file requirements-static-saliency.txt
 uv lock --check
 uv pip check
 uv run --locked python -m unittest discover -s tests -v
 ```
 
-Edit direct pins in `pyproject.toml` first. Commit that file, `uv.lock`, both
-exports and any intentional interpreter change together. Updating a pin is a
+Commit `pyproject.toml`, `uv.lock` and any intentional interpreter change together. Updating a pin is a
 new environment that requires validation; the existing lock retains prior
 transitive versions unless deliberately upgraded.
 

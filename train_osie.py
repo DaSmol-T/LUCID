@@ -9,12 +9,11 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader, Subset
 
-from project_paths import OSIE_CHECKPOINT, OSIE_DATA_ROOT, OUTPUT_FILE_DIR
-from checkpoint_provenance import architecture_record, osie_loader_record
-from run_exports import RunExport, export_training_results
-from gaze_model import CoordConv, GazeLLNArch, load_model_weights
-from gaze_losses import KLDTWLoss
-from OSIE_Modeldata import build_dataloaders, train, train_epoch, eval_epoch, evaluate_test
+from gazelnn.paths import OSIE_CHECKPOINT, OSIE_DATA_ROOT, OUTPUT_FILE_DIR, source_files
+from gazelnn.provenance import architecture_record, osie_loader_record
+from gazelnn.exports import RunExport, export_training_results
+from gazelnn.model import GazeLLNArch, load_model_weights
+from gazelnn.osie import build_dataloaders, train, evaluate_test
 
 
 def main(argv=None):
@@ -56,9 +55,8 @@ def main(argv=None):
         run = RunExport(args.output_dir, "osie_training",
                         dict(arguments=vars(args), resolved_device=device,
                              pretrained_backbone=not args.no_pretrained_backbone and args.resume is None),
-                        sources=[Path(__file__), Path(__file__).with_name("OSIE_Modeldata.py"),
-                                 Path(__file__).with_name("gaze_model.py"), Path(__file__).with_name("gaze_losses.py"),
-                                 Path(__file__).with_name("gaze_preprocessing.py"), Path(__file__).with_name("run_exports.py")])
+                        sources=source_files("train_osie.py", *(f"gazelnn/{name}.py" for name in (
+                            "osie", "model", "losses", "preprocessing", "exports"))))
         with run.run():
             loaders = build_dataloaders(str(args.data_root.resolve()), batch_size=args.batch_size,
                                         num_workers=args.num_workers, seed=args.seed)

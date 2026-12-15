@@ -29,12 +29,9 @@ from typing import Dict, List, Tuple
 import numpy as np
 from scipy.ndimage import gaussian_filter
 
-if __package__:
-    from . import config as cfg
-else:
-    import config as cfg
+from DIEM import config as cfg
 from DIEM.frame_integrity import target_alignment_record, read_target_alignment
-from project_paths import file_sha256
+from gazelnn.paths import file_sha256
 
 
 # ---------------------------------------------------------------------------
@@ -150,7 +147,7 @@ def build_video_heatmaps(video_name: str, fixations_root: Path,
     if not sources:
         raise ValueError(f"No source video for {video_name}; cannot establish frame mapping")
     import cv2
-    from video_timing import frame_interval
+    from gazelnn.timing import frame_interval
     cap = cv2.VideoCapture(str(sources[0]))
     try:
         if not cap.isOpened():

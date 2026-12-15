@@ -9,10 +9,7 @@ import platform
 import shlex
 import subprocess
 
-if __package__:
-    from .runtime import find_tool, subprocess_environment
-else:
-    from runtime import find_tool, subprocess_environment
+from Encoder.runtime import find_tool, subprocess_environment
 
 WORK_DIR = Path(__file__).resolve().parent
 PACKAGES = ("libavcodec", "libavformat", "libavutil", "libswscale", "x264")

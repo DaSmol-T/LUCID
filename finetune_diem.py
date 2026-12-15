@@ -1,7 +1,7 @@
 """
 Fine-tuning loop for GazeLLNArch on continuous video (DIEM), building on
 dataset.py's contiguous-chunk Dataset -- rewritten against the ACTUAL model in
-modeldata.py and the real training conventions in trainGazeLNN.py (which
+gazelnn/model.py and the real training conventions in train_osie.py (which
 produced OSIE_model.pt), not an earlier draft. Concretely, this version
 matches (and was verified against, see the chat writeup) the following:
 
@@ -10,14 +10,14 @@ matches (and was verified against, see the chat writeup) the following:
   2. The model's output is ALREADY softmax-normalized internally (each
      sample sums to 1) and has a channel dim: (B, 1, Hg, Wg).
   3. hx=None and ts of shape (B,) are handled INSIDE forward() now.
-  4. Training in trainGazeLNN.py is FREE-RUNNING / autoregressive, not
+  4. Training in train_osie.py is FREE-RUNNING / autoregressive, not
      teacher-forced: prev_hmap for step t+1 is the model's own prediction
      from step t (detached during training). Kept as the default here, with
      an opt-in teacher_forcing=True mode available.
   5. The autoregressive prior (prev_hmap before the first real prediction)
      is a small Gaussian centered on the heatmap grid (sigma=1.5) -- see
-     _center_gaussian() below, ported directly from trainGazeLNN.py.
-  6. train_epoch/eval_epoch in trainGazeLNN.py wrap `extract_features` in
+     gazelnn.heatmaps.center_gaussian(), shared with train_osie.py.
+  6. train_epoch/eval_epoch in gazelnn/osie.py wrap `extract_features` in
      torch.no_grad() UNCONDITIONALLY -- the backbone is never updated
      through their entire OSIE run. Matched here via train_backbone=False
      by default.
@@ -50,54 +50,20 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.optim as optim
-from scipy.ndimage import gaussian_filter
 from torch.utils.data import DataLoader
 
 from pathlib import Path
-import sys
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
-if str(ROOT_DIR) not in sys.path:
-    sys.path.insert(0, str(ROOT_DIR))
 
-if __package__:
-    from . import config as cfg
-    from .dataset import build_datasets, VideoOrderedBatchSampler, validate_chunk_dataset
-else:
-    import config as cfg
-    from dataset import build_datasets, VideoOrderedBatchSampler, validate_chunk_dataset
-from gaze_model import GazeLLNArch, load_model_weights
-from project_paths import OSIE_CHECKPOINT, DIEM_CHECKPOINT, OUTPUT_FILE_DIR
+from DIEM import config as cfg
+from DIEM.dataset import build_datasets, VideoOrderedBatchSampler, validate_chunk_dataset
+from gazelnn.heatmaps import center_gaussian
+from gazelnn.model import GazeLLNArch, load_model_weights
+from gazelnn.paths import OSIE_CHECKPOINT, DIEM_CHECKPOINT, OUTPUT_FILE_DIR, source_files
 from DIEM.splits import training_split_binding, read_manifest
-from checkpoint_provenance import TrainingRecorder, diem_loader_record, fingerprint, architecture_record
-from run_exports import RunExport, export_training_results
-from gaze_preprocessing import training_preprocessing
-
-
-def _gaussian_heatmap(x, y, img_w, img_h, hmap_w, hmap_h, sigma=1.5):
-    hmap = np.zeros((hmap_h, hmap_w), dtype=np.float32)
-    xi = int(round(x * hmap_w / img_w))
-    yi = int(round(y * hmap_h / img_h))
-    xi = np.clip(xi, 0, hmap_w - 1)
-    yi = np.clip(yi, 0, hmap_h - 1)
-    hmap[yi, xi] = 1.0
-    hmap = gaussian_filter(hmap, sigma=sigma)
-    total = hmap.sum()
-    if total > 0:
-        hmap /= total
-    return hmap
-
-
-def _center_gaussian(batch_size, hmap_h, hmap_w, device, sigma=1.5):
-    """Gaussian blob at the heatmap center. Shape: (B, 1, hmap_h, hmap_w).
-    Ported from trainGazeLNN.py so the fine-tuning prior matches what
-    OSIE.pt was actually trained with."""
-    hmap = _gaussian_heatmap(
-        x=hmap_w / 2, y=hmap_h / 2,
-        img_w=hmap_w, img_h=hmap_h, hmap_w=hmap_w, hmap_h=hmap_h, sigma=sigma,
-    )
-    hmap_t = torch.from_numpy(hmap).to(device)
-    return hmap_t.unsqueeze(0).unsqueeze(0).expand(batch_size, 1, -1, -1).clone()
+from gazelnn.provenance import TrainingRecorder, diem_loader_record, fingerprint, architecture_record
+from gazelnn.exports import RunExport, export_training_results
+from gazelnn.preprocessing import training_preprocessing
 
 
 class ContinuousKLLoss(nn.Module):
@@ -139,7 +105,7 @@ class VideoStateStore:
             raise ValueError("A batch cannot contain multiple chunks from the same video")
         B = len(video_names)
         hx = torch.zeros(B, hidden_size, device=device)
-        prev_hmap = _center_gaussian(B, hmap_h, hmap_w, device=device)
+        prev_hmap = center_gaussian(B, hmap_h, hmap_w, device=device)
         for i, name in enumerate(video_names):
             start = int(start_frames[i])
             if bool(is_video_start[i]) != (start == 0):
@@ -352,7 +318,7 @@ def fine_tune(
             device=str(device), amp_requested=use_amp, amp_enabled=scaler.is_enabled(), seed=seed,
             seed_policy="Entry point seeds Python/NumPy/Torch before dataset/model construction; direct callers supply their declared seed and manage RNG setup",
             optimizer=dict(name="torch.optim.Adam", defaults=optimizer.defaults),
-            loss=dict(name="DIEM.fine_tune.ContinuousKLLoss", eps=criterion.eps), run_settings=run_settings,
+            loss=dict(name="finetune_diem.ContinuousKLLoss", eps=criterion.eps), run_settings=run_settings,
             preprocessing={name: value for name, value in vars(cfg).items()
                            if name.isupper() and isinstance(value, (str, int, float, dict, Path))},
             feedback="teacher forcing" if teacher_forcing else "autoregressive detached previous prediction",
@@ -360,9 +326,8 @@ def fine_tune(
             temporal_policy=cfg.RECURRENT_STATE_POLICY,
             loss_pooling="mean over valid frames in each batch; epoch loss weighted by valid-frame count",
             initial_heatmap="center Gaussian, sigma=1.5 grid pixels"),
-        sources=[Path(__file__), ROOT_DIR / "gaze_model.py", ROOT_DIR / "video_timing.py",
-                 ROOT_DIR / "checkpoint_provenance.py", ROOT_DIR / "gaze_preprocessing.py", Path(cfg.__file__),
-                 ROOT_DIR / "DIEM/dataset.py", ROOT_DIR / "DIEM/splits.py", ROOT_DIR / "DIEM/build_heatmaps.py"])
+        sources=source_files("finetune_diem.py", "DIEM/config.py", "DIEM/dataset.py", "DIEM/splits.py", "DIEM/build_heatmaps.py",
+                             *(f"gazelnn/{name}.py" for name in ("model", "timing", "provenance", "preprocessing"))))
 
     effective_train_backbone = train_backbone if unfreeze_backbone_after_epoch is None else False
     for p in backbone_params:
@@ -477,9 +442,8 @@ def main(argv=None):
                          diem_settings={name: value for name, value in vars(cfg).items() if name.isupper()})
     try:
         run = RunExport(args.output_dir, "diem_training", configuration,
-                        sources=[Path(__file__), ROOT_DIR / "DIEM/config.py", ROOT_DIR / "DIEM/dataset.py",
-                                 ROOT_DIR / "DIEM/frame_integrity.py", ROOT_DIR / "gaze_model.py",
-                                 ROOT_DIR / "gaze_preprocessing.py", ROOT_DIR / "run_exports.py"])
+                        sources=source_files("finetune_diem.py", "DIEM/config.py", "DIEM/dataset.py", "DIEM/frame_integrity.py",
+                                             *(f"gazelnn/{name}.py" for name in ("model", "preprocessing", "exports"))))
         with run.run():
             train_ds, val_ds, test_ds = build_datasets(processed_root=args.processed_root,
                 frames_root=args.frames_root, split_manifest=args.split_manifest,

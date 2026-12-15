@@ -12,15 +12,17 @@ import time
 import numpy as np
 
 from .maps import FrameControl, probability_map
-from project_paths import (STATIC_SALIENCY_CHECKPOINT, INPUT_VIDEO_DIR, OUTPUT_FILE_DIR,
-                           discover_videos, video_id)
-from dataset_evaluation import (add_statistics_arguments, validate_statistics, aggregate_records,
+from gazelnn.paths import (STATIC_SALIENCY_CHECKPOINT, INPUT_VIDEO_DIR, OUTPUT_FILE_DIR,
+                           discover_videos, resolve_video, video_id, file_sha256)
+from gazelnn.provenance import fingerprint
+from gazelnn.dataset_stats import (add_statistics_arguments, validate_statistics, aggregate_records,
                                 paired_comparisons, statistics_protocol, write_dataset_report)
-from video_timing import DT_POLICY, frame_interval
-from gaze_preprocessing import add_preprocessing_argument, resolve_checkpoint_preprocessing, preprocessing_spec
+from gazelnn.reset import RESET_MODES, ResetSchedule, check_reset_options
+from gazelnn.timing import DT_POLICY, frame_interval
+from gazelnn.preprocessing import add_preprocessing_argument, resolve_checkpoint_preprocessing, preprocessing_spec
 from DIEM.frame_integrity import read_target_alignment
 from DIEM import config as diem_config
-from DIEM.splits import membership, verify_checkpoint, read_manifest, file_sha256
+from DIEM.splits import membership, verify_checkpoint, read_manifest
 
 
 def load_targets(path):
@@ -86,7 +88,7 @@ def score_sequences(sequences, targets, valid):
 
 
 def frame_sequences(video, shape, methods, center_sigma, spatial_sigma, temporal_alpha, checkpoint=None, frames=None,
-                    static_checkpoint=STATIC_SALIENCY_CHECKPOINT, preprocessing=None):
+                    static_checkpoint=STATIC_SALIENCY_CHECKPOINT, preprocessing=None, reset=None):
     import cv2
     controls = {m: FrameControl(m, shape, center_sigma, spatial_sigma, temporal_alpha) for m in methods if m != "static_saliency"}
     if "static_saliency" in methods:
@@ -97,7 +99,7 @@ def frame_sequences(video, shape, methods, center_sigma, spatial_sigma, temporal
     cap = cv2.VideoCapture(str(video))
     output = {m: [] for m in methods}
     if checkpoint is not None:
-        from Encoder.qp_map_generator import call_model, apply_spatial_smoothing, reset_model_state
+        from Encoder.qp_maps import call_model, apply_spatial_smoothing, reset_model_state, reset_recurrent_state
         reset_model_state()
         output["gaze"] = []
     try:
@@ -116,6 +118,8 @@ def frame_sequences(video, shape, methods, center_sigma, spatial_sigma, temporal
             for method, control in controls.items():
                 output[method].append(control(frame))
             if checkpoint is not None:
+                if reset is not None and reset.should_reset(count - 1):
+                    reset_recurrent_state()
                 hm = apply_spatial_smoothing(call_model(frame, checkpoint_path=checkpoint, dt=frame_interval(fps), preprocessing=preprocessing), spatial_sigma)
                 raw = hm.squeeze(0).numpy()
                 if raw.shape != shape:
@@ -130,17 +134,13 @@ def frame_sequences(video, shape, methods, center_sigma, spatial_sigma, temporal
     return {m: np.asarray(v) for m, v in output.items()}
 
 
-def fingerprint(path):
-    return dict(path=str(path.resolve()), sha256=file_sha256(path))
-
-
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--targets", type=Path, help="Aligned DIEM NPZ with heatmaps and valid")
     parser.add_argument("--target-start-index", type=int, default=None,
                         help="First target for the first decoded video frame; automatic from DIEM metadata, otherwise legacy default 0")
     parser.add_argument("--frames", type=int, help="Explicit prefix length for a smoke run; default: entire aligned sequence")
-    parser.add_argument("--video", type=Path, help="Source video, exactly one frame per target heatmap")
+    parser.add_argument("--video", help="Source video (path, or file name/stem in the input folder), exactly one frame per target heatmap")
     inputs = parser.add_mutually_exclusive_group()
     inputs.add_argument("--predictions", type=Path, help="NPZ with heatmaps (T,H,W), in target order")
     inputs.add_argument("--checkpoint", type=Path, help="Trained DIEM GazeLNN checkpoint; also requires --video")
@@ -162,15 +162,21 @@ def main(argv=None):
     parser.add_argument("--targets-dir", type=Path, default=diem_config.OUTPUT_ROOT / "heatmaps",
                         help="Dataset targets named <video stem>.npz")
     parser.add_argument("--dataset-manifest", type=Path, help="JSON clips with name, video, targets, optional predictions/video_name/target_start_index/frames; paths relative to JSON")
+    parser.add_argument("--reset-mode", choices=RESET_MODES, default="never",
+                        help="Recurrent state of the checkpoint: never reset, reset at scene cuts, or every --reset-interval frames")
+    parser.add_argument("--reset-interval", type=int, default=None)
     add_preprocessing_argument(parser)
     add_statistics_arguments(parser)
     args = parser.parse_args(argv)
     try:
+        check_reset_options(args.reset_mode, args.reset_interval)
         validate_statistics(args.bootstrap_samples, args.confidence)
         if args.dataset_manifest and args.targets:
             raise ValueError("Choose either --targets or --dataset-manifest")
         if args.targets is None:
             return evaluate_dataset(args)
+        if args.video:
+            args.video = resolve_video(args.video, args.input_dir)
     except (ValueError, KeyError, OSError, RuntimeError) as exc:
         parser.exit(1, f"Gaze dataset evaluation failed: {exc}\n")
     if len(set(args.methods)) != len(args.methods):
@@ -234,9 +240,11 @@ def main(argv=None):
             raise ValueError("Requested target interval has no valid frames")
         inference_preprocessing = resolve_checkpoint_preprocessing(args.checkpoint, args.preprocessing) if args.checkpoint else None
         start = time.perf_counter()
+        reset = ResetSchedule(args.reset_mode, args.reset_interval, args.video) if args.checkpoint else None
         if args.video:
             sequences = frame_sequences(args.video, targets.shape[1:], args.methods, args.center_sigma,
-                                         args.spatial_sigma, args.temporal_alpha, args.checkpoint, args.frames, args.static_checkpoint, args.preprocessing)
+                                         args.spatial_sigma, args.temporal_alpha, args.checkpoint, args.frames, args.static_checkpoint, args.preprocessing,
+                                         reset)
         else:
             sequences = {m: np.repeat(FrameControl(m, targets.shape[1:], args.center_sigma,
                 args.spatial_sigma, args.temporal_alpha)()[None], len(targets), axis=0) for m in args.methods}
@@ -310,7 +318,7 @@ def main(argv=None):
                                  (not learned_gaze or training_verified))
         results = dict(summary=summary, provenance=provenance, generation_time_s=generation_time,
             protocol=dict(center_sigma=args.center_sigma, spatial_sigma=args.spatial_sigma,
-                temporal_alpha=args.temporal_alpha, seed=args.seed, valid_frames=int(valid.sum()),
+                temporal_alpha=args.temporal_alpha, **(reset.record() if reset else {}), seed=args.seed, valid_frames=int(valid.sum()),
                 total_frames=len(valid), grid=list(targets.shape[1:]), pooling="mean over valid frames of this clip",
                 target_start_index=args.target_start_index, requested_frames=args.frames,
                 kl="KL(ground truth || prediction), epsilon 1e-12 then renormalize",
@@ -410,7 +418,9 @@ def evaluate_dataset(args):
             if clip.get(key):
                 command += ["--" + key, str(clip[key])]
         if args.checkpoint:
-            command += ["--checkpoint", str(args.checkpoint)]
+            command += ["--checkpoint", str(args.checkpoint), "--reset-mode", args.reset_mode]
+            if args.reset_interval is not None:
+                command += ["--reset-interval", str(args.reset_interval)]
         for key in ("no_split_check", "allow_unverified_checkpoint"):
             if getattr(args, key):
                 command += ["--" + key.replace("_", "-")]

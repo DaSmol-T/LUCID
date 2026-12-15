@@ -1,7 +1,6 @@
-"""OSIE data and autoregressive training, converted from trainGazeLNN.
+"""OSIE data and autoregressive training loops (used by train_osie.py).
 
-The architecture and loss are shared with all other project entry points.
-Legacy imports of GazeLLNArch, CoordConv and KLDTWLoss remain supported.
+The architecture and loss live in gazelnn.model / gazelnn.losses and are shared by every entry point.
 """
 
 import os
@@ -10,59 +9,19 @@ import time
 from pathlib import Path
 from typing import Tuple, List, Dict
 import numpy as np
-import pandas as pd
 import scipy.io as sio
 from PIL import Image
-from scipy.ndimage import gaussian_filter
 import torch
 import torch.optim as optim
 from torch.utils.data import Dataset, DataLoader
-from gaze_preprocessing import GazePreprocessor, training_preprocessing
+from gazelnn.preprocessing import GazePreprocessor, training_preprocessing
 from tqdm import tqdm
 
-from project_paths import OSIE_CHECKPOINT
-from gaze_model import GazeLLNArch, CoordConv, load_model_weights
-from gaze_losses import KLDTWLoss, _cost_matrix, soft_dtw
-from checkpoint_provenance import TrainingRecorder, osie_loader_record, loader_record, fingerprint
-
-def _gaussian_heatmap(
-    x: float,
-    y: float,
-    img_w: int,
-    img_h: int,
-    hmap_w: int,
-    hmap_h: int,
-    sigma: float = 1.5,
-) -> np.ndarray:
-    """
-    Place a Gaussian blob at pixel (x, y) on a downsampled heatmap grid.
-
-    Args:
-        x, y      : fixation location in *original* image pixel coordinates
-        img_w/h   : original image size (before downsampling)
-        hmap_w/h  : heatmap size (= img / downsample)
-        sigma     : Gaussian std-dev in heatmap pixels
-
-    Returns:
-        hmap : (hmap_h, hmap_w) float32 array summing to 1
-    """
-    hmap = np.zeros((hmap_h, hmap_w), dtype=np.float32)
-
-    # scale fixation coords to heatmap space
-    xi = int(round(x * hmap_w / img_w))
-    yi = int(round(y * hmap_h / img_h))
-
-    xi = np.clip(xi, 0, hmap_w - 1)
-    yi = np.clip(yi, 0, hmap_h - 1)
-
-    hmap[yi, xi] = 1.0
-    hmap = gaussian_filter(hmap, sigma=sigma)
-
-    total = hmap.sum()
-    if total > 0:
-        hmap /= total
-
-    return hmap
+from gazelnn.heatmaps import center_gaussian, gaussian_heatmap
+from gazelnn.paths import OSIE_CHECKPOINT, source_files
+from gazelnn.model import load_model_weights
+from gazelnn.losses import KLDTWLoss
+from gazelnn.provenance import TrainingRecorder, osie_loader_record, loader_record, fingerprint
 
 def _pad_or_truncate(
     seq: List,
@@ -77,30 +36,6 @@ def _pad_or_truncate(
     mask = [True] * real_len + [False] * (max_len - real_len)
     seq = seq[:real_len] + [pad_value] * (max_len - real_len)
     return seq, mask
-
-def _center_gaussian(
-    batch_size: int,
-    hmap_h: int,
-    hmap_w: int,
-    device,
-    sigma: float = 1.5,
-) -> torch.Tensor:
-    """
-    Gaussian blob at image center using the existing _gaussian_heatmap utility.
-    Shape: (B, 1, hmap_h, hmap_w)
-    """
-    hmap = _gaussian_heatmap(
-        x=hmap_w / 2,                   # center x in heatmap coords — pass as if img_w == hmap_w
-        y=hmap_h / 2,                   # center y
-        img_w=hmap_w,
-        img_h=hmap_h,
-        hmap_w=hmap_w,
-        hmap_h=hmap_h,
-        sigma=sigma,
-    )
-    hmap_t = torch.from_numpy(hmap).to(device)          # (hmap_h, hmap_w)
-
-    return hmap_t.unsqueeze(0).unsqueeze(0).expand(batch_size, 1, -1, -1).clone()
 
 def extract_scanpaths(
     entry: Dict,
@@ -253,7 +188,7 @@ class OSIEDataset(Dataset):
         heatmap_seq = []
         for i in range(self.max_len):
             if sample['mask'][i]:
-                hmap = _gaussian_heatmap(
+                hmap = gaussian_heatmap(
                     x=sample['fix_x'][i],
                     y=sample['fix_y'][i],
                     img_w=orig_W,
@@ -370,7 +305,7 @@ def train_epoch(model, loader, optimizer, criterion, device):
 
         # initialise recurrent state
         # prev_hmap = torch.zeros(B, 1, hmap_H, hmap_W, device=device)
-        prev_hmap = _center_gaussian(B, hmap_H, hmap_W, device=device, sigma = 1.5)    # (B, 1, hmap_H, hmap_W)
+        prev_hmap = center_gaussian(B, hmap_H, hmap_W, device=device, sigma = 1.5)    # (B, 1, hmap_H, hmap_W)
         hx        = None                                                # CfC hidden state
         # ts      = torch.ones(B, device=device)                        # fixed ts=1 per paper
 
@@ -440,7 +375,7 @@ def eval_epoch(model, loader, criterion, device):
                 vis_features = model.extract_features(imgs)  # (B, 960)
 
             # prev_hmap = torch.zeros(B, 1, hmap_H, hmap_W, device=device)
-            prev_hmap = _center_gaussian(B, hmap_H, hmap_W, device=device, sigma = 1.5)
+            prev_hmap = center_gaussian(B, hmap_H, hmap_W, device=device, sigma = 1.5)
             hx        = None
             # ts      = torch.ones(B, device=device)
 
@@ -516,9 +451,8 @@ def train(
             feedback="autoregressive detached previous prediction; recurrent state resets per batch",
             initial_heatmap="center Gaussian, sigma=1.5 grid pixels", run_settings=run_settings,
             train_loader=loader_record(train_loader), val_loader=loader_record(val_loader)),
-        sources=[Path(__file__), Path(__file__).with_name("gaze_model.py"),
-                 Path(__file__).with_name("gaze_losses.py"), Path(__file__).with_name("trainGazeLNN.py"),
-                 Path(__file__).with_name("checkpoint_provenance.py"), Path(__file__).with_name("gaze_preprocessing.py")])
+        sources=source_files("train_osie.py", *(f"gazelnn/{name}.py" for name in (
+            "osie", "model", "losses", "provenance", "preprocessing"))))
 
     best_val_loss    = float('inf')
     epochs_no_improve = 0
@@ -585,7 +519,3 @@ def evaluate_test(model, test_loader, device="cuda", checkpoint=OSIE_CHECKPOINT)
     test_loss = eval_epoch(model, test_loader, criterion, device)
     print(f"Test loss: {test_loss:.4f}")
     return test_loss
-
-if __name__ == "__main__":
-    from trainGazeLNN import main
-    main()

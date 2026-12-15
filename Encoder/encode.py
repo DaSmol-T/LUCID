@@ -5,29 +5,21 @@ import json
 import math
 from pathlib import Path
 import subprocess
-import sys
 
-ROOT = Path(__file__).resolve().parent.parent
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-from project_paths import (INPUT_VIDEO_DIR, OUTPUT_FILE_DIR, discover_videos, video_id,
+from gazelnn.paths import (INPUT_VIDEO_DIR, OUTPUT_FILE_DIR, discover_videos, video_id,
                            compressed_names, reserve_compressed_names)
 
-if __package__:
-    from .runtime import subprocess_environment
-    from .workflow import encode_video, prepare_qp_maps, select_encoder, video_info
-else:
-    from runtime import subprocess_environment
-    from workflow import encode_video, prepare_qp_maps, select_encoder, video_info
+from Encoder.runtime import subprocess_environment
+from Encoder.workflow import encode_video, prepare_qp_maps, select_encoder, video_info
 
-from gaze_preprocessing import add_preprocessing_argument
+from gazelnn.preprocessing import add_preprocessing_argument
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input-dir", type=Path, default=INPUT_VIDEO_DIR)
     parser.add_argument("--output-dir", "--out-dir", type=Path, default=OUTPUT_FILE_DIR)
-    parser.add_argument("--video", type=Path, help="Process only this video instead of discovering the input folder.")
+    parser.add_argument("--video", help="Process only this video: a path, or a file name/stem in the input folder.")
     parser.add_argument("--output", type=Path, help="Explicit output filename, allowed only for one video.")
     parser.add_argument("--qp-dir", type=Path, help="Single-video QP cache override.")
     parser.add_argument("--crf", type=float, default=26)

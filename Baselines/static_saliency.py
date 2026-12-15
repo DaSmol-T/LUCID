@@ -7,8 +7,8 @@ import numpy as np
 import json
 from importlib.metadata import distribution
 
-from project_paths import STATIC_SALIENCY_CHECKPOINT
-from .download_static_weights import sha256_file, WEIGHTS_SHA256, SOURCE_REVISION
+from gazelnn.paths import STATIC_SALIENCY_CHECKPOINT, file_sha256
+from .download_static_weights import WEIGHTS_SHA256, SOURCE_REVISION
 from .maps import probability_map
 
 
@@ -25,14 +25,14 @@ class StaticSaliency:
             from deepgaze_pytorch.modules import DeepGazeII, FeatureExtractor
             installation = json.loads(distribution("deepgaze_pytorch").read_text("direct_url.json") or "{}")
             if installation.get("vcs_info", {}).get("commit_id") != SOURCE_REVISION:
-                raise RuntimeError("Static saliency requires the pinned official DeepGaze source in requirements-static-saliency.txt")
+                raise RuntimeError("Static saliency requires the pinned official DeepGaze source (uv sync --locked --extra static-saliency)")
         except ImportError as exc:
-            raise RuntimeError("Install the static baseline with python -m pip install -r requirements-static-saliency.txt") from exc
+            raise RuntimeError("Install the static baseline with uv sync --locked --extra static-saliency") from exc
 
         self.checkpoint = Path(checkpoint).expanduser().resolve()
         if not self.checkpoint.is_file():
             raise FileNotFoundError("Missing trained static-saliency weights. Run python -m Baselines.download_static_weights")
-        digest = sha256_file(self.checkpoint)
+        digest = file_sha256(self.checkpoint)
         if WEIGHTS_SHA256 is not None and digest != WEIGHTS_SHA256:
             raise ValueError("Static-saliency weights differ from the pinned trained release")
         if spatial_sigma < 0 or not np.isfinite(spatial_sigma):

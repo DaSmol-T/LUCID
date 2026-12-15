@@ -1,31 +1,16 @@
 """Persist video membership and training provenance without silently re-splitting."""
 
 import argparse
-import hashlib
 import json
 from pathlib import Path
-import sys
 
 import numpy as np
 
-ROOT = Path(__file__).resolve().parent.parent
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-from video_timing import DT_POLICY
-if __package__:
-    from . import config as cfg
-else:
-    import config as cfg
+from gazelnn.paths import file_sha256
+from gazelnn.timing import DT_POLICY
+from DIEM import config as cfg
 
 PARTITIONS = ("train", "val", "test")
-
-
-def file_sha256(path):
-    digest = hashlib.sha256()
-    with Path(path).open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
 
 
 def read_manifest(path):
@@ -106,17 +91,6 @@ def training_split_binding(manifest_path, train_names, val_names):
             set(train_names) != set(manifest["splits"]["train"]) or set(val_names) != set(manifest["splits"]["val"]):
         raise ValueError("Training/validation loaders do not match the recorded video splits")
     return dict(split_manifest_sha256=file_sha256(manifest_path), splits=manifest["splits"], dt_policy=DT_POLICY)
-
-
-def record_training(checkpoint, manifest_path, train_names, val_names, **settings):
-    """Legacy split-only record helper; trainers use TrainingRecorder for full provenance."""
-    record = dict(schema_version=1, checkpoint_sha256=file_sha256(checkpoint),
-                  **training_split_binding(manifest_path, train_names, val_names), settings=settings)
-    path = Path(str(checkpoint) + ".training.json")
-    pending = Path(str(path) + ".tmp")
-    pending.write_text(json.dumps(record, indent=2, allow_nan=False) + "\n", encoding="utf-8")
-    pending.replace(path)
-    return record
 
 
 def verify_checkpoint(checkpoint, manifest_path, video_name):

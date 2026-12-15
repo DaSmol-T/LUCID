@@ -1,23 +1,18 @@
 """Shared, working-directory independent encoding operations."""
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import time
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
-if str(ROOT_DIR) not in sys.path:
-    sys.path.insert(0, str(ROOT_DIR))
-from video_timing import DT_POLICY, frame_interval
-from project_paths import DIEM_CHECKPOINT, file_sha256
-from gaze_preprocessing import resolve_checkpoint_preprocessing, preprocessing_implementation_sha256
+from gazelnn.timing import DT_POLICY, frame_interval
+from gazelnn.paths import DIEM_CHECKPOINT, PROJECT_ROOT, file_sha256
+from gazelnn.preprocessing import resolve_checkpoint_preprocessing, preprocessing_implementation_sha256
 
-if __package__:
-    from .build import WORK_DIR, build_encoder, encoder_path, is_current_encoder
-else:
-    from build import WORK_DIR, build_encoder, encoder_path, is_current_encoder
+from Encoder.build import build_encoder, encoder_path, is_current_encoder
 
 
 def run_cmd(command, env=None):
@@ -34,7 +29,7 @@ def select_encoder(explicit=None, skip_build=False, compiler=None, env=None):
     path = Path(explicit or encoder_path()).resolve()
     if skip_build or explicit:
         if not path.is_file():
-            raise RuntimeError(f"Encoder does not exist: {path}. Run python Encoder/build.py first.")
+            raise RuntimeError(f"Encoder does not exist: {path}. Run python -m Encoder.build first.")
         return path
     if compiler is None and is_current_encoder(path):
         print(f"Using encoder built from the current source: {path}")
@@ -75,12 +70,18 @@ def validate_qp_maps(video, qp_dir):
 
 
 def prepare_qp_maps(video, qp_dir, reuse=False, env=None, qp_min=-3, qp_max=10,
-                    spatial_sigma=1.5, temporal_alpha=1, checkpoint=None, preprocessing=None):
+                    spatial_sigma=1.5, temporal_alpha=1, checkpoint=None, preprocessing=None,
+                    reset_mode='never', reset_interval=None):
+    interval = reset_interval if reset_mode == 'periodic' else None
     if reuse:
         validate_qp_maps(video, qp_dir)
         metadata = json.loads((Path(qp_dir) / "metadata.json").read_text())
         expected = dict(source_sha256=file_sha256(video), checkpoint_sha256=file_sha256(checkpoint or DIEM_CHECKPOINT),
                         qp_min=qp_min, qp_max=qp_max, spatial_sigma=spatial_sigma, temporal_alpha=temporal_alpha)
+        expected.update(reset_mode=reset_mode, reset_interval=interval)
+        # Maps written before the reset ablation existed never reset.
+        metadata.setdefault("reset_mode", "never")
+        metadata.setdefault("reset_interval", None)
         if any(metadata.get(key) != value for key, value in expected.items()):
             raise RuntimeError("Cached gaze maps do not match source content/checkpoint/settings. Regenerate without --reuse-qp.")
         expected_preprocessing = resolve_checkpoint_preprocessing(checkpoint or DIEM_CHECKPOINT, preprocessing)
@@ -93,14 +94,21 @@ def prepare_qp_maps(video, qp_dir, reuse=False, env=None, qp_min=-3, qp_max=10,
         print(f"Reusing validated QP maps: {qp_dir}")
         return None  # Generation time was not measured during this run.
     start = time.perf_counter()
-    command = [sys.executable, WORK_DIR / "qp_map_generator.py", "--video_path", video,
+    command = [sys.executable, "-m", "Encoder.qp_maps", "--video_path", video,
              "--output_dir", qp_dir, "--qp_min", qp_min, "--qp_max", qp_max,
              "--spatial_sigma", spatial_sigma, "--temporal_alpha", temporal_alpha]
     if checkpoint is not None:
         command += ["--checkpoint", Path(checkpoint).resolve()]
     if preprocessing is not None:
         command += ["--preprocessing", preprocessing]
-    run_cmd(command, env)
+    if reset_mode != "never":
+        command += ["--reset_mode", reset_mode]
+        if interval is not None:
+            command += ["--reset_interval", interval]
+    # The generator runs as a module, so the project root must be importable in the child process.
+    child_env = dict(os.environ if env is None else env)
+    child_env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(PROJECT_ROOT), child_env.get("PYTHONPATH")]))
+    run_cmd(command, child_env)
     duration = time.perf_counter() - start
     validate_qp_maps(video, qp_dir)
     return duration

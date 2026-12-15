@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Export compression research figures as PNG and PDF, without re-encoding.
 
-Single RD plot: python Encoder/plot_bdrate.py --metric psnr_roi
-Full suite:     python Encoder/plot_bdrate.py --all --manifest manifest.json
+Single RD plot: python -m Encoder.plot_bdrate --metric psnr_roi
+Full suite:     python -m Encoder.plot_bdrate --all --manifest manifest.json
 Evaluation automatically calls generate_plots() after exporting its metrics.
 """
 
@@ -20,18 +20,10 @@ import matplotlib.pyplot as plt
 from matplotlib.ticker import ScalarFormatter, LogLocator, NullFormatter
 import numpy as np
 
-import sys
-ROOT = Path(__file__).resolve().parent.parent
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-from project_paths import OUTPUT_FILE_DIR
+from gazelnn.paths import OUTPUT_FILE_DIR
 
-if __package__:
-    from .evaluate_compression import (bd_rate, validate_rd, SUMMARY_METRICS,
-                                       load_roi_source, resolve_manifest_path, to_luma)
-else:
-    from evaluate_compression import (bd_rate, validate_rd, SUMMARY_METRICS,
-                                      load_roi_source, resolve_manifest_path, to_luma)
+from Encoder.evaluate_compression import (bd_rate, validate_rd, SUMMARY_METRICS,
+                                   load_roi_source, resolve_manifest_path, to_luma)
 
 log = logging.getLogger("eval_compression")
 METRIC_LABELS = {
@@ -40,10 +32,18 @@ METRIC_LABELS = {
     "psnr_roi": "Predicted-ROI Y-PSNR (dB)", "ssim_roi": "Predicted-ROI Y-SSIM",
     "psnr_periphery": "Periphery Y-PSNR (dB)", "ssim_periphery": "Periphery Y-SSIM",
     "vmaf_p5": "VMAF fifth percentile",
-    "vmaf_window_mean": "20-frame mean VMAF",
 }
-COLORS = {"uniform": "#3366CC", "gaze": "#DC3912"}
-METHODS = {"uniform": "Baseline (no saliency offsets)", "gaze": "Gaze-guided"}
+COLORS = {"uniform": "#3366CC", "gaze": "#DC3912", "gaze_binary": "#109618", "gaze_motion": "#9467BD",
+          "gaze_scene_reset": "#FF7F0E", "gaze_periodic_reset": "#17BECF"}
+METHODS = {"uniform": "Baseline (no saliency offsets)", "gaze": "Gaze-guided (continuous QP)",
+           "gaze_binary": "Gaze-guided (binary ROI)", "gaze_motion": "Gaze + motion cues",
+           "gaze_scene_reset": "Gaze, reset at scene cuts", "gaze_periodic_reset": "Gaze, periodic reset"}
+SHORT_NAMES = {"gaze": "Continuous", "gaze_binary": "Binary ROI", "gaze_motion": "Gaze+motion",
+               "gaze_scene_reset": "Scene reset", "gaze_periodic_reset": "Periodic reset"}
+EXTRA_METHODS = ("gaze_binary", "gaze_motion", "gaze_scene_reset", "gaze_periodic_reset")
+RUNTIME_NAMES = {"uniform": "Baseline", "gaze": "Gaze", "gaze_binary": "Gaze (binary)", "gaze_motion": "Gaze+motion",
+                 "gaze_scene_reset": "Gaze (scene reset)", "gaze_periodic_reset": "Gaze (periodic reset)"}
+MARKERS = {"uniform": "o", "gaze": "^", "gaze_binary": "s", "gaze_motion": "D", "gaze_scene_reset": "v", "gaze_periodic_reset": "P"}
 RD_PANELS = ("vmaf_global", "psnr_roi", "psnr_periphery")
 
 
@@ -78,10 +78,12 @@ def filter_clip(rows, clip_name=None):
     return clip_name, filtered
 
 
+def method_rows(rows, method):
+    return sorted((r for r in rows if r["method"] == method), key=lambda r: number(r.get("bitrate_kbps")))
+
+
 def split_methods(rows):
-    return tuple(sorted((r for r in rows if r["method"] == method),
-                        key=lambda r: number(r.get("bitrate_kbps")))
-                 for method in ("uniform", "gaze"))
+    return tuple(method_rows(rows, method) for method in ("uniform", "gaze"))
 
 
 def extract_rd(rows, metric="vmaf_global"):
@@ -101,12 +103,17 @@ def compute_bdrate(rate_anchor, qual_anchor, rate_test, qual_test):
     return bd_rate(rate_anchor, qual_anchor, rate_test, qual_test)
 
 
-def draw_rd(ax, rate_u, qual_u, rate_g, qual_g, metric):
-    """Always show available measured points; only fit valid complete curves."""
-    for method, rates, quals, marker in (("uniform", rate_u, qual_u, "o"),
-                                       ("gaze", rate_g, qual_g, "^")):
+def draw_rd(ax, rate_u, qual_u, rate_g, qual_g, metric, extras=()):
+    """Always show available measured points; only fit valid complete curves.
+
+    `extras` are optional (method, rates, qualities) ablation series, e.g. binary ROI
+    or gaze+motion, drawn and scored against the same baseline as the gaze series.
+    """
+    series = [("uniform", rate_u, qual_u), ("gaze", rate_g, qual_g)]
+    series += list(extras)
+    for method, rates, quals in series:
         valid = np.isfinite(rates) & (rates > 0) & np.isfinite(quals)
-        ax.scatter(rates[valid], quals[valid], marker=marker, s=36,
+        ax.scatter(rates[valid], quals[valid], marker=MARKERS[method], s=36,
                    facecolors="white", edgecolors=COLORS[method], zorder=4,
                    label=METHODS[method])
     value, note = compute_bdrate(rate_u, qual_u, rate_g, qual_g)
@@ -126,10 +133,24 @@ def draw_rd(ax, rate_u, qual_u, rate_g, qual_g, metric):
     annotation = f"BD-rate: {value:+.2f}%" if value is not None else "BD-rate: unavailable"
     if note:
         annotation += "\n" + note
+    extra_detail = {}
+    if extras:
+        annotation = f"Continuous: {annotation}"
+    for method, rates, quals in extras:
+        extra_value, extra_note = compute_bdrate(rate_u, qual_u, rates, quals)
+        if not validate_rd(rate_u, qual_u, rates, quals):
+            fit = fit_lograte_vs_quality(rates, quals)
+            dense = np.linspace(quals.min(), quals.max(), 250)
+            ax.plot(np.exp(fit(dense)), dense, color=COLORS[method], lw=1.6, ls="--")
+        annotation += f"\n{SHORT_NAMES[method]}: " + \
+            (f"BD-rate: {extra_value:+.2f}%" if extra_value is not None else "BD-rate: unavailable")
+        if extra_note:
+            annotation += "\n" + extra_note
+        extra_detail.update({f"bdrate_pct_{method}": extra_value, f"note_{method}": extra_note})
     ax.text(.03, .97, annotation, transform=ax.transAxes, va="top", fontsize=8,
             bbox=dict(facecolor="white", edgecolor="lightgray", alpha=.9))
     ax.set(xscale="log", xlabel="Video bitrate (kbps)", ylabel=METRIC_LABELS[metric])
-    positive_rates = np.concatenate((rate_u, rate_g))
+    positive_rates = np.concatenate([r for _, r, _ in series])
     positive_rates = positive_rates[np.isfinite(positive_rates) & (positive_rates > 0)]
     if not len(positive_rates):
         ax.set_xlim(1, 10)
@@ -140,7 +161,7 @@ def draw_rd(ax, rate_u, qual_u, rate_g, qual_g, metric):
     ax.xaxis.set_major_locator(LogLocator(base=10, subs=(1, 2, 5)))
     ax.xaxis.set_minor_formatter(NullFormatter())
     ax.grid(True, which="both", ls=":", alpha=.35)
-    return {"metric": metric, "bdrate_pct": value, "note": note}
+    return {"metric": metric, "bdrate_pct": value, "note": note, **extra_detail}
 
 
 def save_figure(fig, out_dir, stem):
@@ -170,8 +191,10 @@ def plot_bdrate(clip_name, rate_u, qual_u, rate_g, qual_g, out_dir, metric="vmaf
 
 def plot_rd_panels(clip, rows, out_dir):
     uniform, gaze = split_methods(rows)
+    extras = [(m, method_rows(rows, m)) for m in EXTRA_METHODS]
     fig, axes = plt.subplots(1, 3, figsize=(15, 4.6), layout="constrained")
-    details = [draw_rd(ax, *extract_rd(uniform, metric), *extract_rd(gaze, metric), metric)
+    details = [draw_rd(ax, *extract_rd(uniform, metric), *extract_rd(gaze, metric), metric,
+                       extras=[(m, *extract_rd(group, metric)) for m, group in extras if group])
                for ax, metric in zip(axes, RD_PANELS)]
     axes[0].legend(loc="lower right", fontsize=7)
     fig.suptitle(f"{clip}: whole-frame, predicted-ROI and peripheral fidelity")
@@ -232,7 +255,7 @@ def pair_caption(pair):
 
 
 def read_frame_series(row, results_dir):
-    """Use fresh compact CSVs, or verified legacy VMAF logs for older runs."""
+    """Load the aligned per-frame quality CSV written by the compression evaluation."""
     n = int(number(row.get("frames_evaluated")))
     filename = row.get("frame_metrics_path")
     if filename:
@@ -244,17 +267,7 @@ def read_frame_series(row, results_dir):
         series = {key: np.array([number(r.get(key)) for r in records]) for key in fields}
         series = {key: values for key, values in series.items() if np.isfinite(values).all()}
     else:
-        # Do not reuse an older log when this evaluation had no valid VMAF.
-        if not np.isfinite(number(row.get("vmaf_global"))) or number(row.get("vmaf_frames")) != n:
-            raise ValueError("No current per-frame scores available")
-        stem = Path(str(row["path"]).replace("\\", "/")).stem
-        path = Path(results_dir) / "vmaf_logs" / f"vmaf_{stem}.json"
-        if not path.exists():
-            return read_windowed_vmaf(row, n)
-        records = json.loads(path.read_text())["frames"]
-        if len(records) != n or [r["frameNum"] for r in records] != list(range(n)):
-            raise ValueError("Incomplete or misaligned legacy VMAF log")
-        series = {"vmaf_global": np.array([number(r["metrics"].get("vmaf")) for r in records])}
+        raise ValueError("No per-frame metrics file for this variant; re-run the compression evaluation")
     if "vmaf_global" in series:
         values = series["vmaf_global"]
         if not np.isfinite(values).all() or not np.isclose(values.mean(), number(row.get("vmaf_global")), atol=.001, rtol=0):
@@ -264,37 +277,12 @@ def read_frame_series(row, results_dir):
     return series
 
 
-def read_windowed_vmaf(row, n):
-    """Old CSVs retain 20-frame means; never pretend these are frame scores."""
-    import re
-    windows = []
-    for key, value in row.items():
-        match = re.fullmatch(r"vmaf_avg_f(\d+)_(\d+)", key)
-        if match and np.isfinite(number(value)):
-            start, end = map(int, match.groups())
-            windows.append((start, min(end, n - 1), number(value)))
-    windows.sort()
-    position = 0
-    for start, end, _ in windows:
-        if start != position or end < start:
-            raise ValueError("Incomplete or misaligned VMAF windows")
-        position = end + 1
-    if not windows or position != n:
-        raise ValueError("No complete current frame scores or VMAF windows")
-    weights = [end - start + 1 for start, end, _ in windows]
-    values = np.array([value for _, _, value in windows])
-    if not np.isclose(np.average(values, weights=weights), number(row.get("vmaf_global")), atol=.001, rtol=0):
-        raise ValueError("Windowed VMAF does not match the current aggregate result")
-    return {"vmaf_window_mean": values,
-            "window_centers": np.array([(start + end) / 2 for start, end, _ in windows])}
-
-
 def plot_temporal(clip, u, g, pair, results_dir, out_dir, clip_config):
     if (number(u.get("frames_evaluated")) != number(g.get("frames_evaluated")) or
             not np.isclose(number(u.get("fps")), number(g.get("fps")), rtol=1e-4)):
         raise ValueError("Temporal comparison requires matching frame counts and fps")
     series_u, series_g = read_frame_series(u, results_dir), read_frame_series(g, results_dir)
-    metrics = [key for key in ("vmaf_global", "psnr_roi", "ssim_roi", "vmaf_window_mean")
+    metrics = [key for key in ("vmaf_global", "psnr_roi", "ssim_roi")
                if key in series_u and key in series_g]
     if not metrics:
         raise ValueError("No shared per-frame quality metric")
@@ -307,10 +295,10 @@ def plot_temporal(clip, u, g, pair, results_dir, out_dir, clip_config):
     for ax, metric in zip(axes[:, 0], metrics):
         for method, series in (("uniform", series_u), ("gaze", series_g)):
             values = series[metric]
-            frame_positions = series["window_centers"] if metric == "vmaf_window_mean" else np.arange(len(values))
+            frame_positions = np.arange(len(values))
             ax.plot(frame_positions / fps, values, color=COLORS[method], lw=1,
                     label=METHODS[method])
-            percentile = number((u if method == "uniform" else g).get("vmaf_p5")) if metric == "vmaf_window_mean" else np.percentile(values, 5)
+            percentile = np.percentile(values, 5)
             if np.isfinite(percentile):
                 ax.axhline(percentile, color=COLORS[method], ls=":", lw=.8)
         for cut in cuts:
@@ -320,14 +308,13 @@ def plot_temporal(clip, u, g, pair, results_dir, out_dir, clip_config):
         ax.grid(alpha=.25)
     axes[0, 0].legend(fontsize=8)
     axes[-1, 0].set_xlabel("Time (s)")
-    pooling = "20-frame means (legacy CSV)" if "vmaf_window_mean" in metrics else "per-frame quality"
-    fig.suptitle(f"{clip}: {pooling}\n{pair_caption(pair)}", fontsize=11)
-    fig.supxlabel("Dotted lines: per-frame fifth percentiles (saved scores for legacy CSVs). Dashed vertical lines: supplied scene boundaries.", fontsize=8)
+    fig.suptitle(f"{clip}: per-frame quality\n{pair_caption(pair)}", fontsize=11)
+    fig.supxlabel("Dotted lines: per-frame fifth percentiles. Dashed vertical lines: supplied scene boundaries.", fontsize=8)
     return save_figure(fig, out_dir, f"temporal_quality_{safe_name(clip)}"), metrics
 
 
 def plot_runtime(clip, rows, out_dir, hardware=None):
-    rows = [r for group in split_methods(rows) for r in group
+    rows = [r for method in ("uniform", "gaze", *EXTRA_METHODS) for r in method_rows(rows, method)
             if number(r.get("frames_evaluated")) > 0 and np.isfinite(number(r.get("encode_time_s")))]
     if not rows:
         raise ValueError("No measured encoding times")
@@ -351,7 +338,7 @@ def plot_runtime(clip, rows, out_dir, hardware=None):
     ax.legend(handles=[Patch(color="#3366CC", label="Encoding"),
                        Patch(color="#E69F00", label="QP generation"),
                        Line2D([], [], color="black", marker="_", ls="", label="Reported pipeline total")], fontsize=8)
-    ax.set_xticks(range(len(rows)), [f"{'Baseline' if r['method'] == 'uniform' else 'Gaze'}\n{r['label']}" for r in rows], rotation=40, ha="right")
+    ax.set_xticks(range(len(rows)), [f"{RUNTIME_NAMES[r['method']]}\n{r['label']}" for r in rows], rotation=40, ha="right")
     ax.set_ylabel("Offline processing cost (ms/frame)")
     ax.set_title(f"{clip}: runtime breakdown")
     hardware_text = json.dumps(hardware, ensure_ascii=True) if hardware else "Hardware not recorded"

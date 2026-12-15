@@ -8,9 +8,10 @@ import scipy.io as sio
 from PIL import Image
 import torch
 from torch.utils.data import Dataset, DataLoader, Subset
-from gaze_preprocessing import GazePreprocessor
-from checkpoint_provenance import fingerprint
-from OSIE_Modeldata import _gaussian_heatmap, _pad_or_truncate, extract_scanpaths, OSIEDataset
+from gazelnn.preprocessing import GazePreprocessor
+from gazelnn.provenance import fingerprint
+from gazelnn.heatmaps import gaussian_heatmap
+from gazelnn.osie import _pad_or_truncate, extract_scanpaths, OSIEDataset
 
 class MITDataset(Dataset):
     """
@@ -167,7 +168,7 @@ class MITDataset(Dataset):
         heatmap_seq = []
         for i in range(self.max_len):
             if sample['mask'][i]:
-                hmap = _gaussian_heatmap(
+                hmap = gaussian_heatmap(
                     x=sample['fix_x'][i], y=sample['fix_y'][i],
                     img_w=orig_W, img_h=orig_H,
                     hmap_w=hmap_W, hmap_h=hmap_H,

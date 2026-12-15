@@ -3,12 +3,12 @@
 See [platform setup](README.md) for Windows, Linux and macOS. Run from the project directory, using Python with the project dependencies installed:
 
 ```bash
-python Encoder/evaluate_compression.py --manifest Encoder/ablation_out/manifest.json --out_dir Encoder/ablation_out/eval_results
-python Encoder/plot_bdrate.py --all --csv Encoder/ablation_out/eval_results/results_detailed.csv --manifest Encoder/ablation_out/manifest.json
-python Encoder/plot_bdrate.py --metric psnr_roi
-python Encoder/plot_bdrate.py --metric ssim_roi
-python Encoder/plot_bdrate.py --metric ms_ssim_global
-python Encoder/plot_bdrate.py --metric vmaf_global
+python -m Encoder.evaluate_compression --manifest Encoder/ablation_out/manifest.json --out_dir Encoder/ablation_out/eval_results
+python -m Encoder.plot_bdrate --all --csv Encoder/ablation_out/eval_results/results_detailed.csv --manifest Encoder/ablation_out/manifest.json
+python -m Encoder.plot_bdrate --metric psnr_roi
+python -m Encoder.plot_bdrate --metric ssim_roi
+python -m Encoder.plot_bdrate --metric ms_ssim_global
+python -m Encoder.plot_bdrate --metric vmaf_global
 ```
 
 Evaluation now generates research figures automatically in `out_dir/plots/`, as both PNG and PDF. The suite includes:
@@ -52,6 +52,6 @@ Videos must have matching frame counts, frame rates, and dimensions. The evaluat
 
 BD-rate and BD-quality are reported for global PSNR, SSIM, MS-SSIM, VMAF, ROI/periphery PSNR and SSIM, and fifth-percentile VMAF. Negative BD-rate means bitrate savings at equal quality over the overlapping quality range. At least two distinct points per method are needed; four or more are recommended. Missing, non-finite, duplicate or nonmonotonic RD points are reported as unavailable. The polynomial fit uses up to degree three. Compare equal bitrate or equal quality, rather than equal CRF.
 
-`run_ablation_sweep.py` records `encode_time_s`, `qp_generation_time_s`, and `pipeline_time_s` for future runs. QP generation includes inference, preprocessing, smoothing and file writing. A standalone gaze encode is charged the full generation cost even when the sweep reuses cached maps. Existing manifests without that timing keep pipeline throughput unavailable. These measurements describe an offline sequential pipeline; they do not measure capture-to-display latency.
+`sweep.py` records `encode_time_s`, `qp_generation_time_s`, and `pipeline_time_s` for future runs. QP generation includes inference, preprocessing, smoothing and file writing. A standalone gaze encode is charged the full generation cost even when the sweep reuses cached maps. Existing manifests without that timing keep pipeline throughput unavailable. These measurements describe an offline sequential pipeline; they do not measure capture-to-display latency.
 
 Definitions: [SSIM and MS-SSIM authors' resources](https://ece.uwaterloo.ca/~z70wang/research/ssim/), [FFmpeg PSNR and VMAF documentation](https://ffmpeg.org/ffmpeg-filters.html), [BD-rate tutorial](https://arxiv.org/abs/2401.04039).

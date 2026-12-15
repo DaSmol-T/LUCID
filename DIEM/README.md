@@ -1,7 +1,7 @@
 # DIEM preparation and autoregressive fine-tuning
 
 This guide describes the current entry points and defaults in `config.py`,
-`dataset.py` and `fine_tune.py`. Run commands from the repository root using
+`dataset.py` and the root `finetune_diem.py`. Run commands from the repository root using
 [the locked Python environment](../ENVIRONMENT.md).
 
 ## Inventory and validation scope
@@ -68,9 +68,9 @@ DIEM/DIEM_ROOT/<video_name>/video/<video_name>.mp4
 Run the preparation stages in order:
 
 ```bash
-uv run --locked python DIEM/parse_gaze.py
-uv run --locked python DIEM/build_heatmaps.py
-uv run --locked python DIEM/extract_frames.py
+uv run --locked python -m DIEM.parse_gaze
+uv run --locked python -m DIEM.build_heatmaps
+uv run --locked python -m DIEM.extract_frames
 ```
 
 Parsing and frame extraction enumerate raw video folders. Heatmap generation
@@ -90,7 +90,7 @@ Review `calibration_report.csv` and inspect overlays after frames have been
 extracted. For example, this identifier exists in the current cohort:
 
 ```bash
-uv run --locked python DIEM/inspect_calibration.py 50_people_brooklyn_no_voices_1280x720 --frames 5
+uv run --locked python -m DIEM.inspect_calibration 50_people_brooklyn_no_voices_1280x720 --frames 5
 ```
 
 The inspector also accepts `--videos` with comma-separated identifiers. It
@@ -107,7 +107,7 @@ training entry point:
 
 ```bash
 uv run --locked python -m DIEM.splits
-uv run --locked python -m DIEM.fine_tune
+uv run --locked python finetune_diem.py
 ```
 
 Split verification requires the declared videos' raw gaze files and their
@@ -132,7 +132,7 @@ Omit `--skip-existing` when regenerating affected data. After a calibration
 change, rebuild the affected targets and review their overlays again:
 
 ```bash
-uv run --locked python DIEM/build_heatmaps.py --videos 50_people_brooklyn_no_voices_1280x720
+uv run --locked python -m DIEM.build_heatmaps --videos 50_people_brooklyn_no_voices_1280x720
 ```
 
 The report merges the rebuilt video's row with existing rows. An old row's
@@ -141,11 +141,10 @@ After raw annotation changes, reparse first and then rebuild targets.
 
 ### Convenience wrapper
 
-`uv run --locked python DIEM/run_diem_pipeline.py` invokes parsing, heatmap
+`uv run --locked python -m DIEM.prepare` invokes parsing, heatmap
 building and frame extraction, then inspects videos whose report rows have
-`needs_review == "no"`, and finally invokes fine-tuning with its defaults.
-It does not pause for human review, inspect the flagged set automatically,
-or forward custom training flags. If no videos are selected for inspection,
+`needs_review == "no"`. It does not train: run `python finetune_diem.py`
+afterwards. It does not pause for human review or inspect the flagged set automatically. If no videos are selected for inspection,
 the inspector receives no video argument and exits; subprocess failures
 stop the wrapper. Use the explicit stages above when reviewing calibration
 or choosing experiment settings.
@@ -180,8 +179,8 @@ it does not alter existing checkpoint weights.
 
 ## The default fine-tuning loop
 
-The CLI in `fine_tune.py` builds the datasets and ordered loaders, constructs
-the shared `gaze_model.GazeLLNArch`, and calls `fine_tune()`. Each training or
+The CLI in `finetune_diem.py` builds the datasets and ordered loaders, constructs
+the shared `gazelnn.model.GazeLLNArch`, and calls `fine_tune()`. Each training or
 validation epoch creates a fresh `VideoStateStore`; `run_window()` extracts
 visual features and processes each contiguous chunk with per-video hidden
 state and previous heatmap feedback.
@@ -191,8 +190,7 @@ model prediction, detached from gradients, feeds the next step. Each video
 starts with a centered Gaussian heatmap prior (sigma 1.5 grid pixels) and
 zero hidden state. Ground-truth heatmaps supply the masked continuous KL
 loss. `--teacher-forcing` is an explicit alternative: valid ground truth
-feeds the next step, with predicted feedback for invalid labels. The separate
-`get_prev_hmaps()` helper is not part of the default fine-tuning path.
+feeds the next step, with predicted feedback for invalid labels.
 
 | Setting | CLI default |
 |---|---|
@@ -213,8 +211,8 @@ training mode can still update BatchNorm running statistics. An optional
 choice. The CLI seeds Python, NumPy and Torch before data/model construction.
 
 ```bash
-uv run --locked python -m DIEM.fine_tune --help
-uv run --locked python -m DIEM.fine_tune --epochs 100 --videos-per-batch 8 --window-len 24
+uv run --locked python finetune_diem.py --help
+uv run --locked python finetune_diem.py --epochs 100 --videos-per-batch 8 --window-len 24
 ```
 
 `--processed-root`, `--frames-root`, `--split-manifest`, `--checkpoint`,
@@ -275,8 +273,8 @@ normalization. These checks add startup and read cost.
 Older targets and frame caches require regeneration without `--skip-existing`:
 
 ```bash
-uv run --locked python DIEM/build_heatmaps.py
-uv run --locked python DIEM/extract_frames.py
+uv run --locked python -m DIEM.build_heatmaps
+uv run --locked python -m DIEM.extract_frames
 ```
 
 Extraction stages the new files before replacing the cache and removes
@@ -327,8 +325,8 @@ videos to train; `--overwrite` deliberately replaces assignments and
 invalidates prior checkpoint provenance. Folder counts are not a substitute
 for these membership checks.
 
-The shared architecture is `gaze_model.GazeLLNArch` with input and output
-CoordConv; `DIEM_Modeldata.py` provides compatibility imports. A best-model
+The shared architecture is `gazelnn.model.GazeLLNArch` with input and output
+CoordConv. A best-model
 save writes weights plus `<checkpoint>.training.json` and
 `<checkpoint stem>.history.json`. The training record binds weights to the
 split, architecture/version, initialization, preprocessing, hyperparameters,

@@ -16,7 +16,7 @@ The large binary is local and excluded from normal Git tracking. Restore it with
 
 ## Training provenance
 
-Both OSIE training (`trainGazeLNN.py` or `OSIE_Modeldata.train`) and DIEM fine-tuning save `<checkpoint>.training.json` alongside the plain PyTorch state dict. `checkpoint_provenance.py` implements the common record; the explicit architecture version lives in `gaze_model.GazeLLNArch.ARCHITECTURE_VERSION`.
+Both OSIE training (`train_osie.py` or `gazelnn.osie.train`) and DIEM fine-tuning save `<checkpoint>.training.json` alongside the plain PyTorch state dict. `checkpoint_provenance.py` implements the common record; the explicit architecture version lives in `gaze_model.GazeLLNArch.ARCHITECTURE_VERSION`.
 
 | Record | Contents |
 |---|---|

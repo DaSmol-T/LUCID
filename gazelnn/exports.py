@@ -7,7 +7,7 @@ import tempfile
 import time
 import uuid
 
-from checkpoint_provenance import (atomic_json, environment_record, fingerprint,
+from gazelnn.provenance import (atomic_json, environment_record, fingerprint,
                                    json_value, read_training_record, utc_now)
 
 

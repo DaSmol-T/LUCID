@@ -1,7 +1,7 @@
 """Extract 1-indexed RGB PNG frames with the shared inference resize policy.
 
 OpenCV decoding matches encoder/gaze evaluation; Pillow bilinear resizing
-matches gaze_preprocessing.py. Stored PNGs contain unnormalized RGB bytes.
+matches gazelnn/preprocessing.py. Stored PNGs contain unnormalized RGB bytes.
 """
 
 from __future__ import annotations
@@ -12,12 +12,9 @@ import tempfile
 import cv2
 from pathlib import Path
 
-if __package__:
-    from . import config as cfg
-else:
-    import config as cfg
-from gaze_preprocessing import resize_rgb_image, preprocessing_spec, preprocessing_implementation_sha256
-from project_paths import file_sha256
+from DIEM import config as cfg
+from gazelnn.preprocessing import resize_rgb_image, preprocessing_spec, preprocessing_implementation_sha256
+from gazelnn.paths import file_sha256
 from DIEM.frame_integrity import validate_frame_cache
 
 
@@ -38,7 +35,7 @@ def extract_frames_for_video(video_dir: Path, frames_root: Path) -> None:
         if not cap.isOpened():
             raise ValueError(f"Cannot open video: {video_path}")
         fps = float(cap.get(cv2.CAP_PROP_FPS))
-        from video_timing import frame_interval
+        from gazelnn.timing import frame_interval
         frame_interval(fps)
         # Complete the new extraction before replacing any old frame files.
         with tempfile.TemporaryDirectory(prefix="extract_", dir=out_dir) as temporary:

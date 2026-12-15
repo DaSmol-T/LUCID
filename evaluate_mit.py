@@ -8,14 +8,15 @@ import torch
 import numpy as np
 from tqdm import tqdm
 
-from gaze_model import GazeLLNArch, load_gaze_model
-from gaze_losses import KLDTWLoss
-from project_paths import OSIE_CHECKPOINT, MIT_DATA_ROOT, OUTPUT_FILE_DIR
-from checkpoint_provenance import architecture_record, osie_loader_record, fingerprint
-from run_exports import RunExport, write_csv
-from OSIE_Modeldata import _center_gaussian, eval_epoch
-from mit_data import MITDataset, MITMatDataset, build_mit_dataloader
-from metrics import evaluate_metrics
+from gazelnn.model import load_gaze_model
+from gazelnn.losses import KLDTWLoss
+from gazelnn.paths import OSIE_CHECKPOINT, MIT_DATA_ROOT, OUTPUT_FILE_DIR, source_files
+from gazelnn.provenance import architecture_record, osie_loader_record, fingerprint
+from gazelnn.exports import RunExport, write_csv
+from gazelnn.heatmaps import center_gaussian
+from gazelnn.osie import eval_epoch
+from gazelnn.mit import build_mit_dataloader
+from gazelnn.metrics import evaluate_metrics
 
 METRIC_NAMES = ["Levenshtein", "ScanMatch", "Hausdorff", "Frechet", "FastDTW", "TDE"]
 
@@ -38,7 +39,7 @@ def eval_epoch_with_metrics(model, loader, criterion, device, *, return_details=
 
             vis_features = model.extract_features(imgs)
 
-            prev_hmap = _center_gaussian(B, hmap_H, hmap_W, device=device, sigma=1.5)
+            prev_hmap = center_gaussian(B, hmap_H, hmap_W, device=device, sigma=1.5)
             hx = None
 
             predictions = []
@@ -101,7 +102,7 @@ def eval_epoch_with_metrics(model, loader, criterion, device, *, return_details=
         return dict(loss=loss, summary=summary, per_scanpath=per_scanpath) if return_details else loss
 
 
-def main(argv=None, loss_only=False):
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-root", type=Path, default=MIT_DATA_ROOT)
     parser.add_argument("--output-dir", "--out-dir", type=Path, help="Default: shared output/mit_evaluation/metrics or loss_only")
@@ -117,7 +118,8 @@ def main(argv=None, loss_only=False):
     parser.add_argument("--max-len", type=int, default=8)
     parser.add_argument("--sigma", type=float, default=1.5, help="Target heatmap blur in grid pixels")
     parser.add_argument("--gamma", type=float, default=0.1, help="KL-DTW smoothing temperature")
-    parser.add_argument("--loss-only", action="store_true", default=loss_only)
+    parser.add_argument("--loss-only", action="store_true",
+                        help="Report KL-DTW loss only (supports the original MAT layout via --dataset-format mat)")
     args = parser.parse_args(argv)
     if args.batch_size <= 0 or args.num_workers < 0 or (args.limit_samples is not None and args.limit_samples <= 0):
         parser.error("Batch size/sample cap must be positive; workers nonnegative")
@@ -138,10 +140,8 @@ def main(argv=None, loss_only=False):
     torch.manual_seed(args.seed)
     try:
         run = RunExport(args.output_dir, "mit_evaluation", dict(arguments=vars(args), resolved_device=device),
-                        sources=[Path(__file__), Path(__file__).with_name("mit_data.py"),
-                                 Path(__file__).with_name("OSIE_Modeldata.py"), Path(__file__).with_name("metrics.py"),
-                                 Path(__file__).with_name("gaze_losses.py"), Path(__file__).with_name("gaze_model.py"),
-                                 Path(__file__).with_name("gaze_preprocessing.py"), Path(__file__).with_name("run_exports.py")])
+                        sources=source_files("evaluate_mit.py", *(f"gazelnn/{name}.py" for name in (
+                            "mit", "osie", "metrics", "losses", "model", "preprocessing", "exports"))))
         with run.run():
             model = load_gaze_model(args.checkpoint, device)
             loader = build_mit_dataloader(args.data_root, args.batch_size, args.num_workers,

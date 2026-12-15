@@ -8,25 +8,22 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-import sys
-ROOT = Path(__file__).resolve().parent.parent
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-from project_paths import (STATIC_SALIENCY_CHECKPOINT, INPUT_VIDEO_DIR, OUTPUT_FILE_DIR,
+from gazelnn.paths import (STATIC_SALIENCY_CHECKPOINT, INPUT_VIDEO_DIR, OUTPUT_FILE_DIR,
                            discover_videos, video_id, compressed_names, reserve_compressed_names,
                            reserved_output_names)
-from video_timing import DT_POLICY
+from gazelnn.reset import DEFAULT_RESET_INTERVAL
+from gazelnn.timing import DT_POLICY
 
-if __package__:
-    from .runtime import subprocess_environment
-    from .workflow import encode_video, prepare_qp_maps, select_encoder, validate_qp_maps, video_info
-    from .baseline_qp_generator import generate_maps
-else:
-    from runtime import subprocess_environment
-    from workflow import encode_video, prepare_qp_maps, select_encoder, validate_qp_maps, video_info
-    from baseline_qp_generator import generate_maps
+from Encoder.runtime import subprocess_environment
+from Encoder.workflow import encode_video, prepare_qp_maps, select_encoder, validate_qp_maps, video_info
+from Encoder.baseline_qp_maps import binarize_maps, fuse_maps, generate_maps
 
-from gaze_preprocessing import add_preprocessing_argument
+from gazelnn.preprocessing import add_preprocessing_argument
+
+
+# Methods that need the continuous gaze maps (also the shared scoring ROI).
+GAZE_FAMILY = {'gaze', 'gaze_binary', 'gaze_motion', 'gaze_scene_reset', 'gaze_periodic_reset'}
+RESET_METHODS = {'gaze_scene_reset': 'scene', 'gaze_periodic_reset': 'periodic'}
 
 
 def relative_path(path, directory):
@@ -39,11 +36,11 @@ def relative_path(path, directory):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--video', type=Path, help='Optional single source video')
+    parser.add_argument('--video', help='Only this video: a path, or a file name/stem in the input folder')
     parser.add_argument('--input-dir', type=Path, default=INPUT_VIDEO_DIR)
     parser.add_argument('--out-dir', '--output-dir', type=Path, default=OUTPUT_FILE_DIR)
     parser.add_argument('--qp-dir', type=Path, help='Single-video gaze QP cache override')
-    parser.add_argument('--methods', nargs='+', choices=['uniform', 'gaze', 'center', 'motion', 'static_saliency'], default=['uniform', 'gaze'])
+    parser.add_argument('--methods', nargs='+', choices=['uniform', 'gaze', 'gaze_binary', 'gaze_motion', 'gaze_scene_reset', 'gaze_periodic_reset', 'center', 'motion', 'static_saliency'], default=['uniform', 'gaze'])
     parser.add_argument('--static-checkpoint', type=Path, default=STATIC_SALIENCY_CHECKPOINT)
     parser.add_argument('--crfs', nargs='+', type=float, default=[18, 21, 24, 27, 30, 33])
     parser.add_argument('--preset', default='medium')
@@ -51,6 +48,8 @@ def main(argv=None):
     parser.add_argument('--qp-max', type=float, default=10)
     parser.add_argument('--spatial-sigma', type=float, default=1.5)
     parser.add_argument('--temporal-alpha', type=float, default=1)
+    parser.add_argument('--motion-weight', type=float, default=0.3, help='Weight of the motion map in the gaze_motion fusion (0-1).')
+    parser.add_argument('--reset-interval', type=int, default=DEFAULT_RESET_INTERVAL, help='Frames between resets for gaze_periodic_reset.')
     parser.add_argument('--center-sigma', type=float, default=0.2)
     parser.add_argument('--roi-source', type=Path, help='Single scoring QP directory, or a dataset root containing <video-id>/qp_gaze.')
     parser.add_argument('--evaluate', action='store_true', help='Evaluate the completed dataset manifest immediately.')
@@ -69,8 +68,12 @@ def main(argv=None):
         parser.error('CRFs must have distinct filename labels; increase the spacing between values')
     if not all(map(math.isfinite, [args.qp_min, args.qp_max, args.spatial_sigma, args.temporal_alpha, args.center_sigma])) or args.qp_min >= args.qp_max or args.spatial_sigma < 0 or not 0 <= args.temporal_alpha <= 1 or args.center_sigma <= 0:
         parser.error('Invalid QP range, smoothing or center sigma')
-    if 'gaze' not in args.methods and args.roi_source is None:
+    if not GAZE_FAMILY & set(args.methods) and args.roi_source is None:
         parser.error('Specify --roi-source for a shared scoring mask when omitting gaze')
+    if args.reset_interval < 1:
+        parser.error('--reset-interval must be a positive number of frames')
+    if not 0 <= args.motion_weight <= 1:
+        parser.error('--motion-weight must be between 0 and 1')
     if 'static_saliency' in args.methods and args.temporal_alpha != 1:
         parser.error('Static saliency requires --temporal-alpha 1')
     env = subprocess_environment()
@@ -116,10 +119,7 @@ def main(argv=None):
         pending.write_text(json.dumps(manifest, indent=2, allow_nan=False), encoding='utf-8')
         pending.replace(output / 'manifest.json')
         if args.evaluate:
-            try:
-                from .evaluate_compression import main as evaluate
-            except ImportError:
-                from evaluate_compression import main as evaluate
+            from Encoder.evaluate_compression import main as evaluate
             evaluate(['--manifest', str(output / 'manifest.json'), '--out-dir', str(output / 'compression_evaluation')])
     except (RuntimeError, ValueError, OSError, subprocess.CalledProcessError) as exc:
         parser.exit(1, f'Sweep failed: {exc}\n')
@@ -128,16 +128,38 @@ def main(argv=None):
 
 def sweep_clip(args, video, output, gaze_maps, env, encoder, variant_paths, roi_override):
     maps, generation_times = {}, {'uniform': 0.0}
-    if 'gaze' in args.methods:
+    if GAZE_FAMILY & set(args.methods):
         maps['gaze'] = gaze_maps
         generation_times['gaze'] = prepare_qp_maps(video, gaze_maps, args.reuse_qp, env,
             args.qp_min, args.qp_max, args.spatial_sigma, args.temporal_alpha, args.checkpoint, args.preprocessing)
-    for method in args.methods:
-        if method in ('center', 'motion', 'static_saliency'):
+    if 'gaze_binary' in args.methods:
+        maps['gaze_binary'] = output / '_work' / video_id(video) / 'qp_gaze_binary'
+        # Pipeline time includes producing the continuous gaze maps it is derived from.
+        generation_times['gaze_binary'] = generation_times['gaze'] + binarize_maps(
+            gaze_maps, maps['gaze_binary'], args.qp_min, args.qp_max)
+        validate_qp_maps(video, maps['gaze_binary'])
+    scene_cuts = None
+    for method, mode in RESET_METHODS.items():
+        if method in args.methods:
+            maps[method] = output / '_work' / video_id(video) / f'qp_{method}'
+            generation_times[method] = prepare_qp_maps(video, maps[method], args.reuse_qp, env,
+                args.qp_min, args.qp_max, args.spatial_sigma, args.temporal_alpha, args.checkpoint, args.preprocessing,
+                reset_mode=mode, reset_interval=args.reset_interval)
+            if mode == 'scene':
+                scene_cuts = json.loads((maps[method] / 'metadata.json').read_text())['scene_cut_frames']
+    for method in ('center', 'motion', 'static_saliency'):
+        # gaze_motion fuses against the motion maps, so they are built even if motion is not encoded.
+        if method in args.methods or (method == 'motion' and 'gaze_motion' in args.methods):
             maps[method] = output / '_work' / video_id(video) / f'qp_{method}'
             generation_times[method] = generate_maps(video, maps[method], method, args.qp_min,
                 args.qp_max, args.spatial_sigma, args.temporal_alpha, args.center_sigma, args.static_checkpoint)
             validate_qp_maps(video, maps[method])
+    if 'gaze_motion' in args.methods:
+        maps['gaze_motion'] = output / '_work' / video_id(video) / 'qp_gaze_motion'
+        # Pipeline time covers both source map sets plus the fusion itself.
+        generation_times['gaze_motion'] = generation_times['gaze'] + generation_times['motion'] + fuse_maps(
+            gaze_maps, maps['motion'], maps['gaze_motion'], args.motion_weight)
+        validate_qp_maps(video, maps['gaze_motion'])
     variants = []
     # Fresh empty directory guarantees zero offsets without deleting user files.
     with tempfile.TemporaryDirectory(prefix='uniform_qp_', dir=output) as empty:
@@ -158,9 +180,11 @@ def sweep_clip(args, video, output, gaze_maps, env, encoder, variant_paths, roi_
     manifest = dict(roi_percentile=25, protocol=dict(preset=args.preset, qp_min=args.qp_min,
         dt_policy=DT_POLICY, requested_preprocessing=args.preprocessing,
         qp_max=args.qp_max, spatial_sigma=args.spatial_sigma, temporal_alpha=args.temporal_alpha,
-        center_sigma=args.center_sigma, roi='one shared scoring mask for every method'), clips=[dict(
+        center_sigma=args.center_sigma, motion_weight=args.motion_weight, reset_interval=args.reset_interval, roi='one shared scoring mask for every method'), clips=[dict(
         name=video.name, reference=relative_path(video, output), roi_source=relative_path(roi_source, output),
         variants=variants)])
+    if scene_cuts is not None:
+        manifest['clips'][0]['scene_cut_frames'] = scene_cuts
     if 'static_saliency' in maps:
         manifest['protocol']['static_saliency'] = json.loads((maps['static_saliency'] / 'metadata.json').read_text())['saliency_model']
     return manifest["clips"][0], manifest["protocol"]

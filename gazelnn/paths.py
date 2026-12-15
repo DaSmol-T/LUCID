@@ -6,7 +6,7 @@ import hashlib
 import re
 import json
 
-PROJECT_ROOT = Path(__file__).resolve().parent
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
 OSIE_DATA_ROOT = PROJECT_ROOT / "OSIE"
 MIT_DATA_ROOT = PROJECT_ROOT / "mit_lowres_highres_only"
 OSIE_CHECKPOINT = PROJECT_ROOT / "checkpoints" / "OSIE_model.pt"
@@ -27,16 +27,31 @@ def file_sha256(path):
     return digest.hexdigest()
 
 
+def _list_videos(input_dir):
+    directory = Path(input_dir).expanduser().resolve()
+    if not directory.is_dir():
+        raise ValueError(f"Input video directory does not exist: {directory}")
+    return sorted((p.resolve() for p in directory.iterdir()
+                   if p.is_file() and p.suffix.lower() in VIDEO_EXTENSIONS), key=lambda p: p.name)
+
+
+def resolve_video(video, input_dir=INPUT_VIDEO_DIR):
+    """Resolve a path, or a file name / stem inside the input directory, to one video file."""
+    candidate = Path(video).expanduser()
+    if candidate.is_file():
+        return candidate.resolve()
+    available = _list_videos(input_dir)
+    matches = [p for p in available if p.name == str(video)] or \
+              [p for p in available if p.stem.lower() == str(video).lower() or p.name.lower() == str(video).lower()]
+    if len(matches) != 1:
+        names = ", ".join(p.name for p in available) or "none"
+        raise ValueError(f"Video {str(video)!r} {'is ambiguous' if matches else 'not found'} in {input_dir}. Available: {names}")
+    return matches[0]
+
+
 def discover_videos(input_dir=INPUT_VIDEO_DIR, video=None):
-    """Deterministic flat-folder discovery; never silently ignore an empty input."""
-    if video is not None:
-        paths = [Path(video).expanduser().resolve()]
-    else:
-        directory = Path(input_dir).expanduser().resolve()
-        if not directory.is_dir():
-            raise ValueError(f"Input video directory does not exist: {directory}")
-        paths = sorted((p.resolve() for p in directory.iterdir()
-                        if p.is_file() and p.suffix.lower() in VIDEO_EXTENSIONS), key=lambda p: p.name)
+    """The selected video, or every video in the input folder; never silently ignore an empty input."""
+    paths = [resolve_video(video, input_dir)] if video is not None else _list_videos(input_dir)
     if not paths:
         raise ValueError(f"No supported videos in {input_dir}. Add one or more videos first.")
     for path in paths:
@@ -108,3 +123,8 @@ def reserve_compressed_names(names, output_dir):
 
 def reserved_output_names(output_dir):
     return {name.casefold() for name in _output_registry(output_dir)}
+
+
+def source_files(*relative_paths):
+    """Project source files (relative to the repository root) recorded with run exports."""
+    return [PROJECT_ROOT / path for path in relative_paths]

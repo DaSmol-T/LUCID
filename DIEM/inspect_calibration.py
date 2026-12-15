@@ -48,7 +48,6 @@ already parsed via parse_gaze.py, for each video given)
 from __future__ import annotations
 
 import argparse
-import json
 import tempfile
 from pathlib import Path
 
@@ -57,8 +56,8 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-import config as cfg
-from build_heatmaps import get_native_resolution, fit_calibration, _load_subject_fixations
+from DIEM import config as cfg
+from DIEM.build_heatmaps import get_native_resolution, fit_calibration, _load_subject_fixations
 
 
 def active_fixations_at_frame(subjects: dict, frame_idx: int):

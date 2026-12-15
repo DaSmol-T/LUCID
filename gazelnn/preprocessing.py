@@ -85,7 +85,7 @@ def add_preprocessing_argument(parser):
 
 def resolve_checkpoint_preprocessing(checkpoint, profile=None):
     """Use hash-verified declarations; never infer historical normalization from weights."""
-    from checkpoint_provenance import read_training_record
+    from gazelnn.provenance import read_training_record
     try:
         record = read_training_record(checkpoint)
     except ValueError:
@@ -114,7 +114,7 @@ def warn_unknown_preprocessing(resolved):
 
 
 def preprocessing_implementation_sha256():
-    from project_paths import file_sha256
+    from gazelnn.paths import file_sha256
     return file_sha256(Path(__file__))
 
 

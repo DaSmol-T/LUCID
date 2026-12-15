@@ -11,12 +11,8 @@ inside a video folder (e.g. it might be "*.txt", "event_data/*.txt", etc.).
 
 from pathlib import Path
 import os
-import sys
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-if str(PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(PROJECT_ROOT))
-from project_paths import OUTPUT_FILE_DIR, VIDEO_EXTENSIONS
+from gazelnn.paths import OUTPUT_FILE_DIR, VIDEO_EXTENSIONS
 
 WORK_DIR = Path(__file__).resolve().parent
 

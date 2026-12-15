@@ -16,7 +16,6 @@ DIEM/DIEM_Processed/
 DIEM/DIEM_ROOT/
 DIEM/DIEM_model.history.json
 DIEM/DIEM_model.pt.training.json
-DIEM/frame_integrity.py
 
 # Checkpoints
 checkpoints/README.md
@@ -36,11 +35,9 @@ Encoder/encoder.build.json
 Encoder/encoder
 
 venv/
-PROJECT_STRUCTURE.md
 pyproject.toml
 uv.lock
 .python-version
-checkpoint_provenance.py
 
 tests/*
 
@@ -52,3 +49,6 @@ input video/*
 !input video/README.md
 output file/*
 !output file/README.md
+
+# LaTeX report (kept out of version control)
+GazeLNN_Report/

@@ -1,8 +1,40 @@
 # GazeLNN video compression
 
-The project runs entirely through Python entry points. All OSIE, DIEM, MIT and encoder model imports use **one architecture**, `gaze_model.GazeLLNArch`, with input and output CoordConv enabled. `gaze_losses.py` provides the shared scanpath KL-DTW loss; `project_paths.py` defines defaults independent of the current working directory.
+The project runs entirely through Python entry points. All OSIE, DIEM, MIT and encoder code uses **one architecture**, `gazelnn.model.GazeLLNArch`, with input and output CoordConv enabled. The shared code lives in the [`gazelnn/`](gazelnn/) package (model, KL-DTW loss, metrics, preprocessing, paths, provenance); `DIEM/`, `Encoder/` and `Baselines/` are the pipeline stages. See [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md) for the layout.
 
-The previous notebook training/evaluation code is now available as `trainGazeLNN.py` and `testMITlowres.py`. The notebook files have been removed. `OSIE_Modeldata.py` and `DIEM/DIEM_Modeldata.py` retain their public model names as imports of the shared class, rather than defining separate architectures.
+Run every pipeline module from the repository root as a module (`python -m Encoder.encode`, `python finetune_diem.py`, ...). The three top-level scripts `run_pipeline.py`, `train_osie.py` and `evaluate_mit.py` run directly.
+
+## Project layout
+
+```text
+ResearchProjG4_GazeLLN/
+├── run_pipeline.py          Video runner: encode / sweep / compression / gaze (--video NAME picks one input)
+├── train_osie.py            Train GazeLNN on OSIE
+├── evaluate_mit.py          Evaluate on MIT Low-Res (scanpath metrics; --loss-only for KL-DTW)
+├── finetune_diem.py         Fine-tune on DIEM video
+├── gazelnn/                 Shared core: model, losses, heatmaps, preprocessing, timing, paths,
+│                            provenance, exports, metrics, dataset_stats, osie (data+loops), mit (loaders)
+├── DIEM/                    Data preparation: parse_gaze → build_heatmaps → extract_frames →
+│                            inspect_calibration (wrapper: prepare.py); dataset, splits, frame_integrity, config
+├── Encoder/                 encoder.c + build.py; qp_maps (model → QP maps), baseline_qp_maps,
+│                            encode, sweep, evaluate_compression, plot_bdrate, workflow, runtime
+├── Baselines/               Control maps, DeepGaze I, evaluate_gaze
+├── tests/                   python -m unittest discover -s tests
+├── checkpoints/             OSIE_model.pt, deepgaze1.pth (+ provenance sidecars)
+├── OSIE/, mit_lowres_highres_only/, DIEM/DIEM_ROOT/   Datasets
+├── input video/, output file/   Shared inputs and all generated outputs
+└── pyproject.toml, uv.lock  Environment (see ENVIRONMENT.md)
+```
+
+```text
+OSIE ──train_osie.py──▶ checkpoints/OSIE_model.pt ──evaluate_mit.py──▶ MIT metrics
+                              │
+DIEM raw ──DIEM.prepare──▶ prepared data ──finetune_diem.py──▶ DIEM/DIEM_model.pt
+                                                                  │
+input video/ ──Encoder.qp_maps──▶ QP maps ──encoder.c──▶ compressed MP4 ──Encoder.evaluate_compression──▶ BD-rate, plots
+```
+
+Conventions: one architecture (`gazelnn.model.GazeLLNArch`, persisted as `gaze_model.GazeLLNArch` in checkpoint records so older checkpoints verify), one preprocessing contract and one time policy shared by training, inference and evaluation, and one definition of each helper. Defaults come from `gazelnn.paths` and do not depend on the working directory.
 
 ## Setup
 
@@ -12,7 +44,7 @@ Use the pinned CPython 3.14.4 environment. `pyproject.toml` pins direct dependen
 python -m pip install uv==0.13.1
 uv sync --locked
 uv pip check
-uv run --locked python Encoder/build.py
+uv run --locked python -m Encoder.build
 ```
 
 Use `uv run --locked python ...` for subsequent commands, or activate the new `.venv/`. An existing `venv/` is preserved.
@@ -23,7 +55,7 @@ Use `uv run --locked python ...` for subsequent commands, or activate the new `.
 Put one or more videos, with any filenames, in **`input video/`**. Run from the repository root:
 
 ```bash
-python run_dataset.py
+python run_pipeline.py
 ```
 
 All final videos go directly into the single **`output file/`** directory. For example, `input video/My holiday.mov` becomes `output file/compressed_My holiday.mp4`. Inputs with equal stems (including case variants or different extensions) receive a short filename suffix to prevent collisions. No per-video final-output folders are created. An output filename registry also protects same-stem videos introduced in later runs and existing files with unknown ownership. A successful rerun replaces that registered source's previous output atomically; failed encodes preserve the older output. Sweep variants append method and CRF to the compressed filename.
@@ -32,17 +64,20 @@ Supported input formats: MP4, MKV, AVI, MOV, WebM, M4V, MPG, MPEG, WMV and Y4M (
 
 Y4M sources are decoded directly for gaze prediction, encoding and compression evaluation; no intermediate MP4 conversion is needed. Final compressed outputs remain H.264 MP4 files. Use the original Y4M as the evaluation reference and compare its file size with the compressed MP4 for storage reduction.
 
-One runner handles dataset stages, always in pipeline order:
+One runner handles dataset stages, always in pipeline order. `--video NAME` (file name or stem in `input video/`) runs the whole pipeline on that one video instead of every video:
 
 ```bash
+# Everything for one chosen video.
+python run_pipeline.py --video crowd_run_1080p50 --tasks sweep compression --methods uniform gaze center motion
+
 # Encode all input videos using the trained DIEM model.
-python run_dataset.py --tasks encode
+python run_pipeline.py --tasks encode
 
 # Generate one multi-clip manifest and evaluate the entire sweep.
-python run_dataset.py --tasks sweep compression --methods uniform gaze center motion --crfs 18 21 24 27 30 33
+python run_pipeline.py --tasks sweep compression --methods uniform gaze center motion --crfs 18 21 24 27 30 33
 
 # Evaluate aligned human-gaze targets for the same input videos.
-python run_dataset.py --tasks gaze --methods uniform gaze center --targets-dir "output file/diem/heatmaps" --target-start-index 1
+python run_pipeline.py --tasks gaze --methods uniform gaze center --targets-dir "output file/diem/heatmaps" --target-start-index 1
 ```
 
 Gaze evaluation requires real annotations and preserves the existing split/checkpoint verification rules. It never invents targets for arbitrary input videos. For historical weights, `--allow-unverified-checkpoint` explicitly marks provenance unverified; `--no-split-check` explicitly selects diagnostic evaluation. Put only the intended evaluation cohort in the input folder, or use the gaze evaluator's dataset manifest. Arbitrary video compression does not require gaze annotations or training.
@@ -66,7 +101,7 @@ Existing input/output CoordConv checkpoint names and tensors are preserved. Load
 ## Train on OSIE
 
 ```bash
-python trainGazeLNN.py --device auto --batch-size 8 --epochs 100
+python train_osie.py --device auto --batch-size 8 --epochs 100
 ```
 
 The default output is `checkpoints/OSIE_model.pt`, which replaces the existing checkpoint when a better validation model is saved. Use `--checkpoint PATH` to retain the existing trained weights. A companion `.history.json` records train/validation losses. Both OSIE and DIEM training also write `<checkpoint>.training.json`: hash-bound architecture/version, exact split/sample selection, hyperparameters, initialization/parent-checkpoint lineage, full epoch history, best-epoch selection and environment/source fingerprints. History is updated through the complete run, including early stopping or interruptions. See [checkpoint provenance](checkpoints/README.md#training-provenance) for the schema and compatibility rules. `--evaluate-test` evaluates the best saved model afterward. `--resume PATH` initializes weights; it does not restore optimizer or epoch state.
@@ -79,36 +114,36 @@ OSIE feature extraction freezes MobileNet parameters and keeps the backbone in e
 
 ```bash
 # Scanpath metrics plus KL-DTW loss, using the canonical OSIE checkpoint.
-python Evaluate_OSIE_model.py --device auto
+python evaluate_mit.py --device auto
 
-# Notebook-equivalent KL-DTW evaluation.
-python testMITlowres.py --device auto
+# KL-DTW loss only (the former testMITlowres.py).
+python evaluate_mit.py --loss-only --device auto
 
 # Evaluate the DIEM-fine-tuned weights instead.
-python Evaluate_OSIE_model.py --checkpoint DIEM/DIEM_model.pt
+python evaluate_mit.py --checkpoint DIEM/DIEM_model.pt
 ```
 
-Both entry points accept `--data-root`, `--checkpoint`, `--batch-size`, `--num-workers` and `--limit-samples`. The default MIT input uses `manifest.csv`, `images/` and fixation arrays. The original notebook's `images/` plus `eye/fixations.mat` layout is supported by `testMITlowres.py --dataset-format mat --data-root PATH`. Its loader/helper API remains available for imports.
+`evaluate_mit.py` accepts `--data-root`, `--checkpoint`, `--batch-size`, `--num-workers` and `--limit-samples`. The default MIT input uses `manifest.csv`, `images/` and fixation arrays. The original notebook's `images/` plus `eye/fixations.mat` layout is supported by `evaluate_mit.py --loss-only --dataset-format mat --data-root PATH`.
 
 ## Fine-tune and encode
 
 Prepare DIEM data as described in [DIEM/README.md](DIEM/README.md), then run:
 
 ```bash
-python DIEM/fine_tune.py
-python run_dataset.py
+python finetune_diem.py
+python run_pipeline.py
 ```
 
-Fine-tuning defaults to autoregressive predicted feedback with a frozen backbone and contiguous 24-frame chunks. `--teacher-forcing` explicitly selects an alternative. Initialization uses `checkpoints/OSIE_model.pt` and the default save path is `DIEM/DIEM_model.pt`. Encoder inference defaults to the latter. Configure fine-tuning with CLI flags; `python -m DIEM.fine_tune --help` lists them. For baseline sweeps and measured-gaze evaluation, see [Baselines/README.md](Baselines/README.md).
+Fine-tuning defaults to autoregressive predicted feedback with a frozen backbone and contiguous 24-frame chunks. `--teacher-forcing` explicitly selects an alternative. Initialization uses `checkpoints/OSIE_model.pt` and the default save path is `DIEM/DIEM_model.pt`. Encoder inference defaults to the latter. Configure fine-tuning with CLI flags; `python finetune_diem.py --help` lists them. For baseline sweeps and measured-gaze evaluation, see [Baselines/README.md](Baselines/README.md).
 
 
 ## GazeLNN image preprocessing
 
-`gaze_preprocessing.py` defines the shared input contract for OSIE/MIT images, DIEM windows, encoder gaze inference and baseline GazeLNN evaluation: **RGB uint8 → Pillow bilinear resize to the model's `(height, width)` → float32 CHW in [0,1] → ImageNet channel normalization**. Mean is `[0.485, 0.456, 0.406]`; standard deviation is `[0.229, 0.224, 0.225]`. Default input size is 256×384. Color conversion from OpenCV BGR happens before this shared transform; normalization happens exactly once, before `extract_features`.
+`gazelnn/preprocessing.py` defines the shared input contract for OSIE/MIT images, DIEM windows, encoder gaze inference and baseline GazeLNN evaluation: **RGB uint8 → Pillow bilinear resize to the model's `(height, width)` → float32 CHW in [0,1] → ImageNet channel normalization**. Mean is `[0.485, 0.456, 0.406]`; standard deviation is `[0.229, 0.224, 0.225]`. Default input size is 256×384. Color conversion from OpenCV BGR happens before this shared transform; normalization happens exactly once, before `extract_features`.
 
-DIEM frame extraction now uses the same OpenCV decoder and Pillow resize as inference. It stores unnormalized RGB PNGs plus `frames_metadata.json`. The dataset applies scaling and normalization on load, including black padding. Training requires the current frame-integrity metadata and source-bound targets; regenerate legacy targets and frames with `DIEM/build_heatmaps.py` and `DIEM/extract_frames.py` (without `--skip-existing`). This changes the previous FFmpeg-resize preparation path.
+DIEM frame extraction now uses the same OpenCV decoder and Pillow resize as inference. It stores unnormalized RGB PNGs plus `frames_metadata.json`. The dataset applies scaling and normalization on load, including black padding. Training requires the current frame-integrity metadata and source-bound targets; regenerate legacy targets and frames with `python -m DIEM.build_heatmaps` and `python -m DIEM.extract_frames` (without `--skip-existing`). This changes the previous FFmpeg-resize preparation path.
 
-New checkpoint sidecars declare `input_preprocessing`. Encoder and gaze evaluation automatically honor that declaration and reject a conflicting explicit profile. For older weights with no declaration, inference defaults to ImageNet normalization with an unknown-history warning. If you know a historical model was trained on unnormalized [0,1] inputs, select `--preprocessing legacy_rgb01` on `run_dataset.py`, encoder entry points or gaze evaluation. The override is recorded as a diagnostic choice; it does not establish missing training history. DIEM's `--preprocessing` defaults to `imagenet`; `legacy_rgb01` is an explicit reproduction option.
+New checkpoint sidecars declare `input_preprocessing`. Encoder and gaze evaluation automatically honor that declaration and reject a conflicting explicit profile. For older weights with no declaration, inference defaults to ImageNet normalization with an unknown-history warning. If you know a historical model was trained on unnormalized [0,1] inputs, select `--preprocessing legacy_rgb01` on `run_pipeline.py`, encoder entry points or gaze evaluation. The override is recorded as a diagnostic choice; it does not establish missing training history. DIEM's `--preprocessing` defaults to `imagenet`; `legacy_rgb01` is an explicit reproduction option.
 
 Existing trained weights are preserved. Changing inference preprocessing alone cannot adapt weights trained under a different convention; train/fine-tune under the shared policy for a new consistent experiment. Regenerate QP maps: reuse now checks the preprocessing specification and implementation hash in addition to source/checkpoint/settings. Gaze reports and saved prediction NPZs record the active profile and whether it matches declared training preprocessing; historical predictions with no declaration remain labeled unknown.
 
@@ -129,7 +164,7 @@ uv run --locked --extra static-saliency python -m Baselines.download_static_weig
 
 Select it with `--methods uniform gaze center static_saliency` in the compression sweep; all methods use the same encoder and scoring protocol. The weights are already available locally in this checkout.
 
-Video training and inference now use elapsed seconds, `dt = 1 / FPS`, through `video_timing.py`. Old QP caches without this policy must be regenerated.
+Video training and inference now use elapsed seconds, `dt = 1 / FPS`, through `gazelnn/timing.py`. Old QP caches without this policy must be regenerated.
 
 `DIEM/splits.json` freezes the current 82-video cohort at 58 train / 12 validation / 12 test. The raw folder inventory matches those identifiers; this is a membership check, not evidence of full-cohort calibration, alignment, training or evaluation. Earlier six-clip observations are historical; see [DIEM validation scope](DIEM/README.md#inventory-and-validation-scope). `python -m DIEM.splits` verifies it; `--extend` appends new videos to train, while `--overwrite` explicitly creates new assignments. Training refuses missing/unassigned prepared videos instead of silently changing membership. Each saved best DIEM checkpoint receives a `.training.json` record of its weight hash and exact split manifest.
 
@@ -151,18 +186,18 @@ OSIE training, DIEM training and both MIT evaluation entry points write `run_con
 
 | Entry point | Default export directory under `output file/` | Result files |
 |---|---|---|
-| `trainGazeLNN.py` | `osie_training/<checkpoint stem>/` | `results.json`, `history.csv` |
-| `DIEM/fine_tune.py` | `diem_training/<checkpoint stem>/` | `results.json`, `history.csv` |
-| `Evaluate_OSIE_model.py` | `mit_evaluation/metrics/` | `results.json`, `summary.csv`, `per_scanpath.csv` |
-| `testMITlowres.py` or MIT `--loss-only` | `mit_evaluation/loss_only/` | `results.json`, `summary.csv` |
+| `train_osie.py` | `osie_training/<checkpoint stem>/` | `results.json`, `history.csv` |
+| `python finetune_diem.py` | `diem_training/<checkpoint stem>/` | `results.json`, `history.csv` |
+| `evaluate_mit.py` | `mit_evaluation/metrics/` | `results.json`, `summary.csv`, `per_scanpath.csv` |
+| `evaluate_mit.py --loss-only` | `mit_evaluation/loss_only/` | `results.json`, `summary.csv` |
 
 All accept `--output-dir PATH` (alias `--out-dir`); `GAZELNN_OUTPUT_DIR` changes the common default root. Use a distinct export directory/checkpoint for experiments you want to retain; repeating a run in the same directory replaces its exports. Existing checkpoint defaults are retained; `--checkpoint` controls weight placement. Training results include loss history, checkpoint hash and best-epoch selection. OSIE `--evaluate-test` also saves its test loss.
 
 ```bash
-python -m DIEM.fine_tune --device auto --epochs 100 --videos-per-batch 8 --window-len 24
-python -m DIEM.fine_tune --processed-root "output file/diem" --head-lr 0.0001 --train-backbone --unfreeze-backbone-after-epoch 5
-python Evaluate_OSIE_model.py --device auto --output-dir "output file/mit_experiment"
-python testMITlowres.py --dataset-format mat --data-root PATH --output-dir "output file/mit_mat_loss"
+python finetune_diem.py --device auto --epochs 100 --videos-per-batch 8 --window-len 24
+python finetune_diem.py --processed-root "output file/diem" --head-lr 0.0001 --train-backbone --unfreeze-backbone-after-epoch 5
+python evaluate_mit.py --device auto --output-dir "output file/mit_experiment"
+python evaluate_mit.py --loss-only --dataset-format mat --data-root PATH --output-dir "output file/mit_mat_loss"
 ```
 
 DIEM also exposes both learning rates, patience, gradient clipping, initialization checkpoint or `--from-scratch`, `--no-pretrained-backbone`, teacher forcing, AMP, workers, seed, preprocessing and split manifest. `--frames-root` defaults to `<processed-root>/frames`; chunks always have stride equal to `--window-len`. `--no-amp` explicitly disables AMP. The direct Python `fine_tune()` API remains supported.

@@ -5,14 +5,14 @@ evaluate_compression.py
 Ablation evaluation harness for gaze, uniform and other allocation baselines.
 
 Given a reference (source) video and a set of already-encoded variants
-(produced separately, e.g. via Encoder/run_pipeline.py with and without
+(produced separately, e.g. via Encoder/encode.py with and without
 per-macroblock QP offsets), this script computes, per variant:
 
     - Bitrate (kbps) / file size
     - Global Y-PSNR and Y-SSIM (whole frame, luma channel)
     - ROI Y-PSNR / Y-SSIM        (macroblocks the saliency model marked
                                    high-priority -- derived from the QP
-                                   offset maps written by qp_map_generator.py)
+                                   offset maps written by qp_maps.py)
     - Periphery Y-PSNR / Y-SSIM  (all remaining macroblocks)
     - VMAF (global), if the local ffmpeg build has --enable-libvmaf
     - Global five-scale Y-MS-SSIM, global/ROI/periphery Y-MSE
@@ -47,7 +47,7 @@ MANIFEST SCHEMA
     {
       "name": "your_clip.mp4",
       "reference": "path/to/original_source.mp4",
-      "roi_source": "path/to/qp_dir",   // output dir of qp_map_generator.py
+      "roi_source": "path/to/qp_dir",   // output dir of qp_maps.py
                                          // for this clip (used for ALL
                                          // variants of this clip)
       "variants": [
@@ -102,17 +102,11 @@ from typing import Optional
 import cv2
 import numpy as np
 
-ROOT = Path(__file__).resolve().parent.parent
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-from project_paths import OUTPUT_FILE_DIR
-from dataset_evaluation import (add_statistics_arguments, validate_statistics, aggregate_records,
+from gazelnn.paths import OUTPUT_FILE_DIR
+from gazelnn.dataset_stats import (add_statistics_arguments, validate_statistics, aggregate_records,
                                 paired_comparisons, statistics_protocol, write_dataset_report)
 
-if __package__:
-    from .runtime import find_tool
-else:
-    from runtime import find_tool
+from Encoder.runtime import find_tool
 
 # --------------------------------------------------------------------------- #
 # Logging setup (console + run.log, attached once out_dir is known)
@@ -353,7 +347,7 @@ def compute_vmaf(ref_path: Path, dist_path: Path, model_path: Optional[str], wor
 
 
 # ROI / periphery masks, derived from the saliency-driven QP offsets already
-# written by Encoder/qp_map_generator.py (metadata.json + qpoffset_NNNNNN.bin)
+# written by Encoder/qp_maps.py (metadata.json + qpoffset_NNNNNN.bin)
 
 def write_frame_metrics(result, work_dir, series):
     """Compact frame CSV for fresh temporal plots, separate from results.json."""
@@ -395,7 +389,7 @@ def vmaf_windowed_averages(per_frame_scores: list, window: int = 20) -> list:
 
 
 # ROI / periphery masks, derived from the saliency-driven QP offsets already
-# written by Encoder/qp_map_generator.py (metadata.json + qpoffset_NNNNNN.bin)
+# written by Encoder/qp_maps.py (metadata.json + qpoffset_NNNNNN.bin)
 
 @dataclass
 class RoiSource:
@@ -408,7 +402,7 @@ class RoiSource:
 
     def saliency_grid(self, frame_idx: int) -> np.ndarray:
         """Recover normalized [0,1] saliency (1=high) for one frame,
-        inverting qp_map_generator.map_to_qp_offsets()."""
+        inverting qp_maps.map_to_qp_offsets()."""
         idx = min(frame_idx, self.num_frames - 1)  # hold last frame if short
         bin_path = self.qp_dir / f"qpoffset_{idx:06d}.bin"
         offsets = np.fromfile(bin_path, dtype=np.float32).reshape(self.mb_height, self.mb_width)
@@ -441,7 +435,7 @@ def load_roi_source(qp_dir: Path) -> RoiSource:
     if not meta_path.exists():
         raise FileNotFoundError(
             f"No metadata.json in {qp_dir}. Expected the output directory of "
-            f"Encoder/qp_map_generator.py (per-frame qpoffset_*.bin + metadata.json)."
+            f"Encoder/qp_maps.py (per-frame qpoffset_*.bin + metadata.json)."
         )
     with open(meta_path) as f:
         meta = json.load(f)
@@ -513,10 +507,6 @@ def _ssim_maps(a: np.ndarray, b: np.ndarray) -> tuple:
     luminance = (2 * mu1_mu2 + C1) / (mu1_sq + mu2_sq + C1)
     cs = (2 * sigma12 + C2) / (sigma1_sq + sigma2_sq + C2)
     return luminance * cs, cs
-
-
-def ssim_map(a: np.ndarray, b: np.ndarray) -> np.ndarray:
-    return _ssim_maps(a, b)[0]
 
 
 _MS_SSIM_WEIGHTS = np.array([0.0448, 0.2856, 0.3001, 0.2363, 0.1333])
@@ -629,10 +619,7 @@ def make_cuda_scorer(device):
     if device == "cpu":
         return None
     try:
-        if __package__:
-            from .compression_cuda import TorchFrameScorer, torch
-        else:
-            from compression_cuda import TorchFrameScorer, torch
+        from Encoder.compression_cuda import TorchFrameScorer, torch
         if not torch.cuda.is_available():
             raise RuntimeError("PyTorch cannot access a CUDA GPU")
         scorer = TorchFrameScorer()
@@ -1273,7 +1260,7 @@ def main(argv=None):
     global FFMPEG_BIN, FFPROBE_BIN, _VMAF_AVAILABLE
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--manifest", type=Path, default=_default_manifest(),
-                        help="Dataset manifest generated by run_ablation_sweep.py; default: shared output/manifest.json.")
+                        help="Dataset manifest generated by sweep.py; default: shared output/manifest.json.")
     parser.add_argument("--out_dir", "--out-dir", "--output-dir", type=Path, default=None,
                         help="Default: compression_evaluation beside the manifest.")
     parser.add_argument("--print_example", action="store_true", help="Print an example manifest.json and exit.")
@@ -1308,7 +1295,7 @@ def main(argv=None):
     if not args.manifest.exists():
         parser.error(
             f"No --manifest provided and default not found at {args.manifest}.\n"
-            f"Either pass --manifest path/to/manifest.json or run run_ablation_sweep.py first."
+            f"Either pass --manifest path/to/manifest.json or run sweep.py first."
         )
 
     try:
@@ -1440,10 +1427,7 @@ def main(argv=None):
 
         if not args.no_plots:
             try:
-                if __package__:
-                    from .plot_bdrate import generate_plots
-                else:
-                    from plot_bdrate import generate_plots
+                from Encoder.plot_bdrate import generate_plots
                 plot_index = generate_plots(args.out_dir / "results_detailed.csv",
                                             manifest_path=args.manifest, frames=args.plot_frames)
                 with (args.out_dir / "report.md").open("a", encoding="utf-8") as f:
@@ -1456,7 +1440,7 @@ def main(argv=None):
                 log.exception("Figure generation failed; metric exports remain available. "
                               "Retry with plot_bdrate.py --all --csv results_detailed.csv.")
 
-        log.info(f"\nDone. Wrote:")
+        log.info("\nDone. Wrote:")
         log.info(f"  {args.out_dir / 'results_detailed.csv'}")
         log.info(f"  {args.out_dir / 'summary_bdrate.csv'}")
         log.info(f"  {args.out_dir / 'report.md'}")

@@ -31,14 +31,14 @@ Every frame is resized to 384×256, passed as RGB in 0..255 through the model's 
 ## Compression
 
 ```bash
-python Encoder/run_ablation_sweep.py \
+python -m Encoder.sweep \
   --input-dir "input video" \
   --output-dir "output file" \
   --checkpoint DIEM/DIEM_model.pt \
   --methods uniform gaze center motion static_saliency \
   --crfs 18 21 24 27 30 33
 
-python Encoder/evaluate_compression.py \
+python -m Encoder.evaluate_compression \
   --manifest "output file/manifest.json" \
   --out_dir "output file/compression_evaluation"
 ```
@@ -53,7 +53,7 @@ Map generation time includes model loading, inference, decoding, smoothing and w
 
 ## One video time convention
 
-`video_timing.py` defines `elapsed_seconds_per_frame_v1`: positive `dt = 1 / FPS` seconds for each step of an aligned constant-frame-rate sequence, including its first processed frame. DIEM training, compression inference and gaze evaluation now use it. The low-level recurrent inference function requires an explicit time step; there is no default `dt=1`.
+`gazelnn/timing.py` defines `elapsed_seconds_per_frame_v1`: positive `dt = 1 / FPS` seconds for each step of an aligned constant-frame-rate sequence, including its first processed frame. DIEM training, compression inference and gaze evaluation now use it. The low-level recurrent inference function requires an explicit time step; there is no default `dt=1`.
 
 DIEM uses its annotated 30 Hz rate. Available source-video FPS is checked against annotation FPS before training; gaze evaluation checks its video against NPZ `fps`, an explicit `--target-fps`, or the DIEM default for older targets. Align videos/annotations before evaluating mismatched rates. Variable-frame-rate timestamp handling is not implemented by this convention.
 
@@ -135,7 +135,7 @@ Dataset exports contain per-video scores, pooled estimates, finite/missing video
 
 ## Pixel preprocessing consistency
 
-GazeLNN prediction uses `gaze_preprocessing.py`, shared with OSIE/MIT and DIEM training: RGB uint8, Pillow bilinear resize, [0,1] scaling, then ImageNet mean/std normalization exactly once. New checkpoint declarations select the profile automatically. `--preprocessing legacy_rgb01` is available for explicitly known historical [0,1] training; conflicting overrides of verified declarations fail. Unknown checkpoint/prediction preprocessing is labeled unknown in the report rather than inferred from weight tensors. Split/held-out verification and preprocessing verification are reported separately.
+GazeLNN prediction uses `gazelnn/preprocessing.py`, shared with OSIE/MIT and DIEM training: RGB uint8, Pillow bilinear resize, [0,1] scaling, then ImageNet mean/std normalization exactly once. New checkpoint declarations select the profile automatically. `--preprocessing legacy_rgb01` is available for explicitly known historical [0,1] training; conflicting overrides of verified declarations fail. Unknown checkpoint/prediction preprocessing is labeled unknown in the report rather than inferred from weight tensors. Split/held-out verification and preprocessing verification are reported separately.
 
 DeepGaze I retains RGB [0,255], OpenCV area resize and its own internal normalizer. Uniform/center/motion controls operate on their established map/image representations. They do not receive GazeLNN channel normalization.
 

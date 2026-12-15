@@ -45,12 +45,12 @@ From the repository root, use the locked project environment:
 python -m pip install uv==0.13.1
 uv sync --locked
 uv pip check
-uv run --locked python Encoder/build.py
+uv run --locked python -m Encoder.build
 ```
 
 Use `uv run --locked python ...` below, or activate `.venv/bin/activate` on Linux/macOS or `.\.venv\Scripts\Activate.ps1` on Windows. See [environment details](../ENVIRONMENT.md) for the Python/package pins, optional dependencies and validation scope.
 
-This creates `Encoder/encoder` on Linux/macOS and `Encoder/encoder.exe` on Windows. Model inference uses the single input/output CoordConv architecture in `gaze_model.py` and a compatible trained checkpoint. The default is `DIEM/DIEM_model.pt`, resolved from the repository root, or select `--checkpoint PATH`. Missing/incompatible checkpoints fail explicitly. Loading complete weights does not download pretrained backbone initialization. CUDA is optional; CPU inference also runs on all three OSes. Dataset and checkpoint files still need to be supplied.
+This creates `Encoder/encoder` on Linux/macOS and `Encoder/encoder.exe` on Windows. Model inference uses the single input/output CoordConv architecture in `gazelnn/model.py` and a compatible trained checkpoint. The default is `DIEM/DIEM_model.pt`, resolved from the repository root, or select `--checkpoint PATH`. Missing/incompatible checkpoints fail explicitly. Loading complete weights does not download pretrained backbone initialization. CUDA is optional; CPU inference also runs on all three OSes. Dataset and checkpoint files still need to be supplied.
 
 ## Encode and evaluate
 
@@ -59,20 +59,20 @@ Defaults discover every supported video in project-root `input video/` and write
 Y4M (YUV4MPEG2) inputs are supported directly, including `.y4m` and `.Y4M` extensions. Put them in `input video/` or select one with `--video "input video/clip.y4m"`. The source is used directly for frame decoding and evaluation; final compressed outputs are H.264 MP4 files.
 
 ```bash
-python Encoder/run_pipeline.py
-python Encoder/run_ablation_sweep.py
-python Encoder/evaluate_compression.py
-python Encoder/plot_bdrate.py --metric psnr_roi
+python -m Encoder.encode
+python -m Encoder.sweep
+python -m Encoder.evaluate_compression
+python -m Encoder.plot_bdrate --metric psnr_roi
 ```
 
 Use `--input-dir` and `--output-dir` for the shared directories. Choose a single source with `--video`, and optionally `--output` or `--qp-dir` for that one video. The sweep accepts `--out-dir` as an alias for `--output-dir`. Each sweep writes one manifest containing all clips and uniquely named method/CRF outputs directly in the shared output folder. Add `--evaluate` to score the completed manifest immediately. Use `--crfs 18 21 24 27 30 33` to set sweep points. Manifest paths are relative to the manifest, written with forward slashes, and work with Windows and Unix path separators.
 
-Add `--methods uniform gaze center motion static_saliency` to include center-Gaussian, frame-difference and trained frame-independent DeepGaze I baselines. Static saliency uses the pinned dependencies in `requirements-static-saliency.txt` and downloaded `checkpoints/deepgaze1.pth`; it requires temporal alpha 1. The evaluator reports each method against uniform and gaze against the other baselines, with a shared clip-level scoring mask. See [baseline definitions and gaze-prediction evaluation](../Baselines/README.md).
+Add `--methods uniform gaze center motion static_saliency` to include center-Gaussian, frame-difference and trained frame-independent DeepGaze I baselines. Static saliency uses the pinned dependencies of the `static-saliency` extra (`uv sync --locked --extra static-saliency`) and downloaded `checkpoints/deepgaze1.pth`; it requires temporal alpha 1. The evaluator reports each method against uniform and gaze against the other baselines, with a shared clip-level scoring mask. See [baseline definitions and gaze-prediction evaluation](../Baselines/README.md).
 
 To repair existing encodes while keeping the already generated QP maps for the **same source video**:
 
 ```bash
-python Encoder/run_ablation_sweep.py --reuse-qp
+python -m Encoder.sweep --reuse-qp
 ```
 
 Cached maps are checked for frame count, grid, file sizes, source SHA-256, checkpoint SHA-256 and generation settings. Old caches lacking this provenance must be regenerated. Each video has an isolated cache under the shared output's `_work/<video-id>/qp_gaze`. Generation/pipeline timings remain unavailable for cached gaze maps rather than inventing inference time. Add `--skip-build` to reuse a previously rebuilt native encoder, or `--encoder PATH` for another prebuilt native executable. Encoded files are replaced only after the frame count, dimensions and frame rate pass validation.
@@ -82,7 +82,7 @@ Gaze inference now uses elapsed seconds, `dt = 1 / source FPS`, matching video t
 For custom FFmpeg installations:
 
 ```bash
-python Encoder/evaluate_compression.py --ffmpeg PATH_TO_FFMPEG --ffprobe PATH_TO_FFPROBE
+python -m Encoder.evaluate_compression --ffmpeg PATH_TO_FFMPEG --ffprobe PATH_TO_FFPROBE
 ```
 
 The evaluator can also discover executables inside the Python virtual environment when invoking its Python directly without activation. See [compression metrics](COMPRESSION_METRICS.md) for report definitions.
@@ -114,16 +114,16 @@ encoder/pipeline throughput definitions are preserved. The log reports pixel
 scoring progress and separate pixel/VMAF wall times.
 
 ```bash
-python Encoder/evaluate_compression.py --device auto --vmaf-threads 8
-python Encoder/evaluate_compression.py --device cpu --workers 4 --vmaf-threads 8
+python -m Encoder.evaluate_compression --device auto --vmaf-threads 8
+python -m Encoder.evaluate_compression --device cpu --workers 4 --vmaf-threads 8
 ```
 
 DIEM preparation and training use only each stimulus in `DIEM/DIEM_ROOT/<video_name>/video/`, alongside the raw annotation folders. Prepared DIEM data defaults to `output file/diem`. Set `DIEM_ROOT` and `DIEM_OUTPUT_ROOT` environment variables to override those locations. The shared `input video/` folder selects encoder inputs separately. Calibration overlays use the OS temporary directory.
 
-Dataset statistics are exported alongside the existing per-video metrics in `output file/compression_evaluation/`. They use equal video weights, video-bootstrap intervals and paired video-level tests; per-video BD deltas are pooled separately. See the root README for the common `run_dataset.py` interface. Run regression checks with `python -m unittest discover -s tests -v`.
+Dataset statistics are exported alongside the existing per-video metrics in `output file/compression_evaluation/`. They use equal video weights, video-bootstrap intervals and paired video-level tests; per-video BD deltas are pooled separately. See the root README for the common `run_pipeline.py` interface. Run regression checks with `python -m unittest discover -s tests -v`.
 
 ## Shared GazeLNN input preprocessing
 
-Gaze inference now uses `gaze_preprocessing.py`, the same RGB resize/scaling/ImageNet normalization as DIEM and OSIE/MIT training. A checkpoint's `input_preprocessing` declaration is honored automatically. Historical weights without one emit an unknown-history warning; select `--preprocessing legacy_rgb01` only when reproducing independently known [0,1] training. The option is forwarded by the single/batch pipeline, sweep and dataset runner. Preprocessing cannot change within a recurrent sequence without resetting model state.
+Gaze inference now uses `gazelnn/preprocessing.py`, the same RGB resize/scaling/ImageNet normalization as DIEM and OSIE/MIT training. A checkpoint's `input_preprocessing` declaration is honored automatically. Historical weights without one emit an unknown-history warning; select `--preprocessing legacy_rgb01` only when reproducing independently known [0,1] training. The option is forwarded by the single/batch pipeline, sweep and dataset runner. Preprocessing cannot change within a recurrent sequence without resetting model state.
 
 Generated QP metadata records the active profile, training-policy verification status and shared preprocessing implementation hash. `--reuse-qp` rejects missing/mismatched preprocessing, including caches generated before this contract. Regenerate maps without `--reuse-qp`; do not relabel old cache metadata.

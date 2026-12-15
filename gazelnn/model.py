@@ -11,7 +11,7 @@ import torch.nn.functional as F
 import torchvision.models as models
 import pytorch_lightning as pl
 from ncps.torch import CfCCell
-from checkpoint_provenance import checkpoint_initialization, read_training_record
+from gazelnn.provenance import checkpoint_initialization, read_training_record
 
 ARCHITECTURE_VERSION = "gazelnn_coordconv_in_out_v1"
 
@@ -26,7 +26,7 @@ def load_model_weights(model, checkpoint, device="cpu"):
     if not isinstance(state, dict) or not all(
         name in state for name in ("coordconv_in.conv.weight", "coordconv_out.conv.weight")
     ):
-        raise ValueError("Checkpoint must contain both input and output CoordConv weights for gaze_model.GazeLLNArch")
+        raise ValueError("Checkpoint must contain both input and output CoordConv weights for GazeLLNArch")
     model.load_state_dict(state, strict=True)
     model._initialization_provenance = initialization
     return model
@@ -40,7 +40,7 @@ def load_gaze_model(checkpoint, device="cpu", **architecture):
         record = None  # use explicit/default topology for unverified weights
     recorded = record.get("architecture") if record else None
     if recorded:
-        if recorded["name"] != "gaze_model.GazeLLNArch" or recorded["version"] != ARCHITECTURE_VERSION:
+        if recorded["name"] != GazeLLNArch.ARCHITECTURE_NAME or recorded["version"] != ARCHITECTURE_VERSION:
             raise ValueError("Checkpoint records an unsupported GazeLNN architecture/version")
         constructor = dict(recorded["constructor"])
         if any(key in constructor and value != constructor[key] for key, value in architecture.items()):
@@ -71,6 +71,8 @@ class CoordConv(nn.Module):
 class GazeLLNArch(pl.LightningModule):
 
     ARCHITECTURE_VERSION = ARCHITECTURE_VERSION
+    # Identifier persisted in checkpoint training records; it predates the gazelnn package, so keep it.
+    ARCHITECTURE_NAME = "gaze_model.GazeLLNArch"
 
     def __init__(self, image_h: int = 256, image_w: int = 384, S: int = 8,
                  hidden_size: int = 512, backbone_units: int = 1024, pretrained_backbone: bool = True):
@@ -117,7 +119,7 @@ class GazeLLNArch(pl.LightningModule):
     def extract_features(self, x):
         """Extract MobileNet features from already preprocessed BCHW tensors.
 
-        Use gaze_preprocessing.GazePreprocessor (or DIEMWindowDataset) first.
+        Use gazelnn.preprocessing.GazePreprocessor (or DIEMWindowDataset) first.
         Scaling and channel normalization happen outside the model, once, using
         the checkpoint's declared input profile; this method never repeats them.
         """

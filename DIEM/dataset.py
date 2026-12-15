@@ -30,30 +30,20 @@ Design notes (see chat discussion this implements):
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Tuple
 
 import numpy as np
 
-import sys
-ROOT_DIR = Path(__file__).resolve().parent.parent
-if str(ROOT_DIR) not in sys.path:
-    sys.path.insert(0, str(ROOT_DIR))
-from video_timing import frame_interval
-from gaze_preprocessing import GazePreprocessor, normalize_rgb_tensor
-from project_paths import file_sha256
+from gazelnn.timing import frame_interval
+from gazelnn.preprocessing import GazePreprocessor, normalize_rgb_tensor
+from gazelnn.paths import file_sha256
 from DIEM.frame_integrity import validate_frame_cache, validate_frame_file, read_target_alignment
 
-if __package__:
-    from . import config as cfg
-    from .splits import persisted_split
-    from .splits import read_manifest
-else:
-    import config as cfg
-    from splits import persisted_split
-    from splits import read_manifest
+from DIEM import config as cfg
+from DIEM.splits import persisted_split
+from DIEM.splits import read_manifest
 
 try:
     import torch
@@ -237,41 +227,6 @@ class DIEMWindowDataset(Dataset):
             "delta_t": delta_t,
             "is_video_start": is_video_start,
         }
-
-
-def get_prev_hmaps(heatmaps: "torch.Tensor", is_video_start: "torch.Tensor") -> "torch.Tensor":
-    """Derive the `prev_hmap` input GazeLLNArch.forward() expects, from a
-    batch's target heatmap sequence, via teacher forcing (shift by one step).
-
-    Args:
-        heatmaps: (B, T, Hg, Wg) ground-truth heatmap sequence for the batch
-                  (as returned by DIEMWindowDataset, stacked over the batch
-                  dim by your DataLoader).
-        is_video_start: (B,) bool -- True where this window is the first
-                  window of its video (i.e. where the CfC hidden state gets
-                  reset rather than carried over from the previous window).
-
-    Returns:
-        prev_hmap: (B, T, Hg, Wg) -- prev_hmap[:, t] = heatmaps[:, t-1] for
-                  t>0. For t=0: uses a uniform distribution (maximum-
-                  uncertainty prior) if is_video_start is True for that
-                  batch element, since there's no real previous fixation to
-                  condition on; otherwise (t=0 of a later window in the same
-                  video) it's on you to carry the true previous heatmap over
-                  from the last step of the prior window in your training
-                  loop -- this function only fills in the video-start case,
-                  since it doesn't have access to that cross-window state.
-    """
-    if torch is None:
-        raise ImportError("PyTorch is required to use get_prev_hmaps")
-    B, T, Hg, Wg = heatmaps.shape
-    prev = torch.zeros_like(heatmaps)
-    prev[:, 1:] = heatmaps[:, :-1]
-    uniform = torch.full((Hg, Wg), 1.0 / (Hg * Wg), dtype=heatmaps.dtype, device=heatmaps.device)
-    for b in range(B):
-        if bool(is_video_start[b]):
-            prev[b, 0] = uniform
-    return prev
 
 
 class VideoOrderedBatchSampler(Sampler):

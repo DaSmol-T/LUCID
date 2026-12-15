@@ -1,7 +1,5 @@
 import argparse
 import json
-import os
-import sys
 
 from scipy.ndimage import gaussian_filter
 from pathlib import Path
@@ -10,15 +8,14 @@ import numpy as np
 import torch
 import cv2
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
-if str(ROOT_DIR) not in sys.path:
-    sys.path.insert(0, str(ROOT_DIR))
 
-from gaze_model import GazeLLNArch, load_gaze_model
-from project_paths import (DIEM_CHECKPOINT, INPUT_VIDEO_DIR, OUTPUT_FILE_DIR,
+from gazelnn.heatmaps import center_gaussian
+from gazelnn.model import load_gaze_model
+from gazelnn.paths import (DIEM_CHECKPOINT, INPUT_VIDEO_DIR, OUTPUT_FILE_DIR,
                            discover_videos, video_id, file_sha256)
-from video_timing import DT_POLICY, frame_interval
-from gaze_preprocessing import (GazePreprocessor, add_preprocessing_argument, resolve_checkpoint_preprocessing,
+from gazelnn.reset import RESET_MODES, ResetSchedule, check_reset_options
+from gazelnn.timing import DT_POLICY, frame_interval
+from gazelnn.preprocessing import (GazePreprocessor, add_preprocessing_argument, resolve_checkpoint_preprocessing,
                                 warn_unknown_preprocessing, preprocessing_implementation_sha256)
 
 def mb_grid(native_width = 1920, native_height = 1080):
@@ -49,19 +46,17 @@ _MODEL_CACHE = {
     "requested_profile": None,
 }
 
-def _init_center_gaussian(batch_size=1, hmap_h=32, hmap_w=48, sigma=1.5):
-    hmap = np.zeros((hmap_h, hmap_w), dtype=np.float32)
-    hmap[hmap_h // 2, hmap_w // 2] = 1.0
-    hmap = gaussian_filter(hmap, sigma=sigma)
-    hmap /= hmap.sum()
-    hmap_t = torch.from_numpy(hmap).unsqueeze(0).unsqueeze(0)
-    return hmap_t.expand(batch_size, 1, -1, -1).clone()
-
-
-
 def reset_model_state():
     for key in _MODEL_CACHE:
         _MODEL_CACHE[key] = None
+
+
+def reset_recurrent_state():
+    """Start the next frame with a fresh hidden state and the centre prior, keeping the loaded model."""
+    model = _MODEL_CACHE["model"]
+    if model is not None:
+        _MODEL_CACHE["hx"] = None
+        _MODEL_CACHE["prev_hmap"] = center_gaussian(1, model.hmap_h, model.hmap_w, device=_MODEL_CACHE["device"])
 
 
 def call_model(frame: np.ndarray, checkpoint_path: str = None, *, dt: float, preprocessing=None) -> torch.Tensor:
@@ -99,7 +94,7 @@ def call_model(frame: np.ndarray, checkpoint_path: str = None, *, dt: float, pre
         _MODEL_CACHE["requested_profile"] = preprocessing
         model.eval()
         _MODEL_CACHE["model"] = model
-        _MODEL_CACHE["prev_hmap"] = _init_center_gaussian(hmap_h=model.hmap_h, hmap_w=model.hmap_w).to(device)
+        _MODEL_CACHE["prev_hmap"] = center_gaussian(1, model.hmap_h, model.hmap_w, device=device)
         _MODEL_CACHE["hx"] = None
 
     model = _MODEL_CACHE["model"]
@@ -231,6 +226,9 @@ def main(sys_args=None):
         ),
     )
 
+    parser.add_argument("--reset_mode", choices=RESET_MODES, default="never",
+                        help="Recurrent state: never reset, reset at scene cuts, or reset every --reset_interval frames.")
+    parser.add_argument("--reset_interval", type=int, default=None, help="Frames between resets for --reset_mode periodic.")
     parser.add_argument("--input-dir", type=Path, default=INPUT_VIDEO_DIR)
     parser.add_argument("--output-dir", dest="output_dir_root", type=Path, default=OUTPUT_FILE_DIR)
     add_preprocessing_argument(parser)
@@ -245,6 +243,10 @@ def main(sys_args=None):
         parser.error(f"qp_min ({args.qp_min}) must be less than qp_max ({args.qp_max})")
     if not (0.0 <= args.temporal_alpha <= 1.0):
         parser.error(f"temporal_alpha must be in [0, 1], got {args.temporal_alpha}")
+    try:
+        check_reset_options(args.reset_mode, args.reset_interval)
+    except ValueError as exc:
+        parser.error(str(exc))
     try:
         videos = discover_videos(args.input_dir, args.video_path)
         if args.output_dir and len(videos) != 1:
@@ -270,16 +272,18 @@ def generate_video(args):
 
     native_width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
     native_height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-    frame_count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
     fps = float(cap.get(cv2.CAP_PROP_FPS))
     dt = frame_interval(fps)
     reset_model_state()
+    schedule = ResetSchedule(args.reset_mode, args.reset_interval, args.video_path)
 
     frame_idx = 0
     while True:
         ret, frame = cap.read()
         if not ret:
             break
+        if schedule.should_reset(frame_idx):
+            reset_recurrent_state()
 
         hm = call_model(frame, checkpoint_path=args.checkpoint, dt=dt, preprocessing=args.preprocessing)
 
@@ -349,6 +353,7 @@ def generate_video(args):
         "qp_max": args.qp_max,
         "spatial_sigma": args.spatial_sigma,
         "temporal_alpha": args.temporal_alpha,
+        **schedule.record(),
         "dtype": "float32",
         "order": "raster_scan_row_major",
     }
@@ -361,7 +366,7 @@ def generate_video(args):
 
     # Print statistics
     all_offsets = np.concatenate([q.flatten() for q in qp_offsets])
-    print(f"\nQP offset statistics:")
+    print("\nQP offset statistics:")
     print(f"  Min:    {all_offsets.min():.2f}")
     print(f"  Max:    {all_offsets.max():.2f}")
     print(f"  Mean:   {all_offsets.mean():.2f}")
