@@ -209,7 +209,7 @@ def plot_rd_panels(clip, rows, out_dir):
     return save_figure(fig, out_dir, f"rd_panels_{safe_name(clip)}"), details
 
 
-def plot_all_methods(clip, rows, out_dir):
+def plot_all_methods(clip, rows, out_dir, labels=None):
     """Measured RD points for every method; no inferred statistical significance."""
     fig, axes = plt.subplots(1, 3, figsize=(15, 4.6), layout="constrained")
     for method in sorted({r["method"] for r in rows}):
@@ -217,8 +217,9 @@ def plot_all_methods(clip, rows, out_dir):
         for ax, metric in zip(axes, RD_PANELS):
             rates, qualities = extract_rd(group, metric)
             valid = np.isfinite(rates) & (rates > 0) & np.isfinite(qualities)
-            ax.plot(rates[valid], qualities[valid], "o-", lw=1, ms=4, label=method)
+            ax.plot(rates[valid], qualities[valid], "o-", lw=1, ms=4, label=(labels or {}).get(method, method))
             ax.set(xscale="log", xlabel="Video bitrate (kbps)", ylabel=METRIC_LABELS[metric])
+            ax.xaxis.set_minor_formatter(NullFormatter())
             if not valid.any():
                 ax.set_xlim(1, 10)
             ax.grid(True, which="both", ls=":", alpha=.35)

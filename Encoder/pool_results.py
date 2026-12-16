@@ -131,7 +131,7 @@ def plot_pooled(summary_rows, dataset, out_dir, only=None, prefix="pooled"):
 
 
 FIGURE_SETS = {
-    "main": ("center", "motion", "static_saliency", "gaze"),
+    "main": ("center", "static_saliency", "gaze"),
     "ablation": ("gaze", "gaze_binary", "gaze_motion"),
 }
 
