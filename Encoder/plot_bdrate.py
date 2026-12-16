@@ -34,16 +34,22 @@ METRIC_LABELS = {
     "vmaf_p5": "VMAF fifth percentile",
 }
 COLORS = {"uniform": "#3366CC", "gaze": "#DC3912", "gaze_binary": "#109618", "gaze_motion": "#9467BD",
-          "gaze_scene_reset": "#FF7F0E", "gaze_periodic_reset": "#17BECF"}
+          "gaze_scene_reset": "#FF7F0E", "gaze_periodic_reset": "#17BECF",
+          "center": "#8C564B", "motion": "#7F7F7F", "static_saliency": "#E377C2"}
 METHODS = {"uniform": "Baseline (no saliency offsets)", "gaze": "Gaze-guided (continuous QP)",
            "gaze_binary": "Gaze-guided (binary ROI)", "gaze_motion": "Gaze + motion cues",
-           "gaze_scene_reset": "Gaze, reset at scene cuts", "gaze_periodic_reset": "Gaze, periodic reset"}
+           "gaze_scene_reset": "Gaze, reset at scene cuts", "gaze_periodic_reset": "Gaze, periodic reset",
+           "center": "Center-weighted", "motion": "Motion-based", "static_saliency": "DeepGaze I (static)"}
 SHORT_NAMES = {"gaze": "Continuous", "gaze_binary": "Binary ROI", "gaze_motion": "Gaze+motion",
-               "gaze_scene_reset": "Scene reset", "gaze_periodic_reset": "Periodic reset"}
+               "gaze_scene_reset": "Scene reset", "gaze_periodic_reset": "Periodic reset",
+               "center": "Center", "motion": "Motion", "static_saliency": "DeepGaze I"}
 EXTRA_METHODS = ("gaze_binary", "gaze_motion", "gaze_scene_reset", "gaze_periodic_reset")
 RUNTIME_NAMES = {"uniform": "Baseline", "gaze": "Gaze", "gaze_binary": "Gaze (binary)", "gaze_motion": "Gaze+motion",
                  "gaze_scene_reset": "Gaze (scene reset)", "gaze_periodic_reset": "Gaze (periodic reset)"}
-MARKERS = {"uniform": "o", "gaze": "^", "gaze_binary": "s", "gaze_motion": "D", "gaze_scene_reset": "v", "gaze_periodic_reset": "P"}
+MARKERS = {"uniform": "o", "gaze": "^", "gaze_binary": "s", "gaze_motion": "D", "gaze_scene_reset": "v", "gaze_periodic_reset": "P",
+           "center": "X", "motion": "<", "static_saliency": ">"}
+METHOD_ORDER = ("gaze", "gaze_binary", "gaze_motion", "gaze_scene_reset", "gaze_periodic_reset",
+                "center", "motion", "static_saliency")
 RD_PANELS = ("vmaf_global", "psnr_roi", "psnr_periphery")
 
 
@@ -486,6 +492,220 @@ def plot_summary(rows, out_dir):
     return save_figure(fig, out_dir, "bdrate_summary"), values
 
 
+def present_methods(rows):
+    """Non-baseline methods in a fixed, report-friendly order (unknown names last)."""
+    found = {r["method"] for r in rows} - {"uniform"}
+    return [m for m in METHOD_ORDER if m in found] + sorted(found - set(METHOD_ORDER))
+
+
+def safe_bdrate(anchor, test, metric):
+    try:
+        return compute_bdrate(*extract_rd(anchor, metric), *extract_rd(test, metric))
+    except (ValueError, np.linalg.LinAlgError) as exc:
+        return None, str(exc)
+
+
+def method_bdrates(rows, metrics=RD_PANELS):
+    uniform = method_rows(rows, "uniform")
+    return {m: {k: safe_bdrate(uniform, method_rows(rows, m), k) for k in metrics} for m in present_methods(rows)}
+
+
+def plot_method_bdrates(clip, rows, out_dir):
+    """BD-rate against uniform for every method and quality criterion (ablation summary)."""
+    table = method_bdrates(rows)
+    methods = list(table)
+    if not methods:
+        raise ValueError("No non-baseline methods to compare")
+    colors = ("#3366CC", "#009E73", "#DC3912")
+    fig, ax = plt.subplots(figsize=(10, max(3.5, len(methods) * .9)), layout="constrained")
+    details = []
+    for i, method in enumerate(methods):
+        for j, metric in enumerate(RD_PANELS):
+            value, note = table[method][metric]
+            y = i + (j - 1) * .26
+            if value is None:
+                ax.text(0, y, "N/A", fontsize=8, va="center")
+            else:
+                ax.barh(y, value, height=.24, color=colors[j])
+                ax.annotate(f"{value:+.1f}%", (value, y), xytext=(4 if value >= 0 else -4, 0),
+                            textcoords="offset points", ha="left" if value >= 0 else "right", va="center", fontsize=7)
+            details.append({"method": method, "metric": metric, "bdrate_pct": value, "note": note})
+    from matplotlib.patches import Patch
+    ax.legend(handles=[Patch(color=c, label=METRIC_LABELS[m]) for c, m in zip(colors, RD_PANELS)], fontsize=8, loc="best")
+    ax.set_yticks(range(len(methods)), [SHORT_NAMES[m] if m in SHORT_NAMES else m for m in methods])
+    ax.invert_yaxis()
+    ax.axvline(0, color="black", lw=.8)
+    ax.set_xlabel("BD-rate relative to uniform (%)")
+    ax.set_title(f"{clip}: bitrate change at equal measured quality")
+    ax.margins(x=.2)
+    ax.grid(axis="x", alpha=.2)
+    fig.supxlabel("Negative = bitrate saved at equal quality. One clip; no across-clip uncertainty is implied.", fontsize=8)
+    return save_figure(fig, out_dir, f"method_bdrates_{safe_name(clip)}"), details
+
+
+def plot_tradeoff(clip, rows, out_dir):
+    """ROI BD-rate against periphery BD-rate: where each method moves quality."""
+    table = method_bdrates(rows, ("psnr_roi", "psnr_periphery"))
+    points = [(m, v["psnr_periphery"][0], v["psnr_roi"][0]) for m, v in table.items()
+              if v["psnr_periphery"][0] is not None and v["psnr_roi"][0] is not None]
+    if not points:
+        raise ValueError("No method has both ROI and periphery BD-rates")
+    fig, ax = plt.subplots(figsize=(6.5, 5.5), layout="constrained")
+    for method, x, y in points:
+        ax.scatter(x, y, s=70, marker=MARKERS.get(method, "o"), color=COLORS.get(method, "#444444"), zorder=3)
+        ax.annotate(SHORT_NAMES.get(method, method), (x, y), xytext=(6, 5), textcoords="offset points", fontsize=8)
+    ax.axhline(0, color="black", lw=.8)
+    ax.axvline(0, color="black", lw=.8)
+    ax.set(xlabel="Periphery-PSNR BD-rate vs uniform (%)", ylabel="Predicted-ROI-PSNR BD-rate vs uniform (%)",
+           title=f"{clip}: ROI versus periphery trade-off")
+    ax.text(.02, .02, "ROI cheaper, periphery costlier", transform=ax.transAxes, fontsize=8, color="gray")
+    ax.grid(alpha=.25)
+    return save_figure(fig, out_dir, f"tradeoff_{safe_name(clip)}"), [dict(method=m, periphery=x, roi=y) for m, x, y in points]
+
+
+def plot_roi_gap(clip, rows, out_dir):
+    """ROI minus periphery PSNR against bitrate: how strongly a method concentrates quality."""
+    fig, ax = plt.subplots(figsize=(7.5, 5), layout="constrained")
+    for method in ("uniform", *present_methods(rows)):
+        group = method_rows(rows, method)
+        rates, roi = extract_rd(group, "psnr_roi")
+        periphery = extract_rd(group, "psnr_periphery")[1]
+        gap = roi - periphery
+        valid = np.isfinite(rates) & (rates > 0) & np.isfinite(gap)
+        if valid.any():
+            ax.plot(rates[valid], gap[valid], marker=MARKERS.get(method, "o"), ms=5, lw=1.2,
+                    color=COLORS.get(method), label=METHODS.get(method, method))
+    ax.axhline(0, color="black", lw=.6)
+    ax.set(xscale="log", xlabel="Video bitrate (kbps)", ylabel="ROI PSNR minus periphery PSNR (dB)",
+           title=f"{clip}: spatial concentration of quality")
+    ax.grid(True, which="both", ls=":", alpha=.35)
+    ax.legend(fontsize=7)
+    return save_figure(fig, out_dir, f"roi_gap_{safe_name(clip)}")
+
+
+def read_qp_series(directory):
+    """Streaming per-frame statistics of a QP offset directory; histogram from a frame subsample."""
+    files = sorted(Path(directory).glob("qpoffset_*.bin"))
+    if not files:
+        raise ValueError(f"No QP offset maps in {directory}")
+    keep = set(np.linspace(0, len(files) - 1, min(len(files), 100)).astype(int).tolist())
+    mean, change, sampled, previous = [], [], [], None
+    for i, path in enumerate(files):
+        values = np.fromfile(path, dtype=np.float32)
+        mean.append(float(values.mean()))
+        change.append(float(np.abs(values - previous).mean()) if previous is not None and previous.size == values.size else np.nan)
+        previous = values
+        if i in keep:
+            sampled.append(values)
+    return np.array(mean), np.array(change), np.concatenate(sampled)
+
+
+def plot_qp_distribution(clip, config, manifest_dir, out_dir):
+    """Allocation statistics from the actual QP maps: histogram, mean offset and temporal stability."""
+    directories = {}
+    for variant in config.get("variants", []):
+        if variant.get("qp_dir") and variant["method"] not in directories:
+            directories[variant["method"]] = resolve_manifest_path(variant["qp_dir"], Path(manifest_dir))
+    if not directories:
+        raise ValueError("Manifest lists no QP map directories")
+    order = [m for m in METHOD_ORDER if m in directories] + sorted(set(directories) - set(METHOD_ORDER))
+    fig, axes = plt.subplots(1, 3, figsize=(15, 4.4), layout="constrained")
+    summary = {}
+    for method in order:
+        mean, change, sample = read_qp_series(directories[method])
+        color, label = COLORS.get(method), METHODS.get(method, method)
+        axes[0].hist(sample, bins=40, histtype="step", lw=1.4, color=color, label=label, density=True)
+        axes[1].plot(mean, lw=1, color=color, label=label)
+        axes[2].plot(change, lw=1, color=color, label=label)
+        summary[method] = dict(mean_offset=float(mean.mean()), mean_frame_change=float(np.nanmean(change)))
+    axes[0].set(xlabel="QP offset", ylabel="Density", title="Offset distribution")
+    axes[1].set(xlabel="Frame", ylabel="Mean QP offset", title="Frame-average allocation")
+    axes[2].set(xlabel="Frame", ylabel="Mean |QP offset change| vs previous frame", title="Temporal stability of the map")
+    for ax in axes:
+        ax.grid(alpha=.25)
+    axes[0].legend(fontsize=7)
+    fig.suptitle(f"{clip}: QP-offset maps; zero offsets for uniform are omitted")
+    return save_figure(fig, out_dir, f"qp_distribution_{safe_name(clip)}"), summary
+
+
+def parse_pairs(items, what):
+    pairs = []
+    for item in items:
+        key, separator, value = item.partition("=")
+        if not separator or not key or not value:
+            raise ValueError(f"{what} entries must look like LABEL=PATH, got {item!r}")
+        pairs.append((key, Path(value)))
+    return pairs
+
+
+def plot_sensitivity(method, parameter, runs, out_dir):
+    """BD-rate of one method against uniform as a function of a swept parameter.
+
+    runs: (value, results_detailed.csv) pairs from separate sweeps; each CSV holds one clip.
+    """
+    points = []
+    for value, csv_path in runs:
+        _, rows = filter_clip(load_csv(csv_path))
+        uniform, group = method_rows(rows, "uniform"), method_rows(rows, method)
+        points.append((float(value), {k: safe_bdrate(uniform, group, k)[0] for k in RD_PANELS}))
+    points.sort()
+    if len(points) < 2:
+        raise ValueError("A sensitivity plot needs at least two runs")
+    fig, ax = plt.subplots(figsize=(6.5, 4.6), layout="constrained")
+    for metric, color in zip(RD_PANELS, ("#3366CC", "#009E73", "#DC3912")):
+        xs = [x for x, v in points if v[metric] is not None]
+        ys = [v[metric] for _, v in points if v[metric] is not None]
+        ax.plot(xs, ys, "o-", color=color, label=METRIC_LABELS[metric])
+    ax.axhline(0, color="black", lw=.8)
+    ax.set(xlabel=parameter, ylabel="BD-rate vs uniform (%)",
+           title=f"{SHORT_NAMES.get(method, method)}: sensitivity to {parameter}")
+    ax.grid(alpha=.25)
+    ax.legend(fontsize=8)
+    return save_figure(fig, out_dir, f"sensitivity_{method}_{safe_name(parameter)}"), [dict(value=x, **v) for x, v in points]
+
+
+GAZE_PANELS = (("kl_gt_pred", "KL(GT || prediction)  lower is better"), ("similarity", "Similarity  higher is better"),
+               ("cc", "Correlation  higher is better"), ("centroid_error_grid_px", "Centroid error (grid px)  lower is better"))
+
+
+def plot_gaze_metrics(summaries, out_dir):
+    """Heatmap-versus-human-gaze scores per method; each labelled run (e.g. reset mode) is one bar series."""
+    data = {label: {r["method"]: r for r in load_csv(path)} for label, path in summaries}
+    methods = list(dict.fromkeys(m for rows in data.values() for m in rows))
+    if not methods:
+        raise ValueError("No gaze summary rows")
+    fig, axes = plt.subplots(1, 4, figsize=(17, 4.4), layout="constrained")
+    width = .8 / len(data)
+    for ax, (key, title) in zip(axes, GAZE_PANELS):
+        for i, (label, rows) in enumerate(data.items()):
+            values = [number(rows[m][key]) if m in rows else np.nan for m in methods]
+            ax.bar(np.arange(len(methods)) + i * width, values, width, label=label)
+        ax.set_xticks(np.arange(len(methods)) + width * (len(data) - 1) / 2, methods, rotation=30, ha="right")
+        ax.set_title(title, fontsize=9)
+        ax.grid(axis="y", alpha=.25)
+    axes[0].legend(fontsize=8)
+    fig.suptitle("Predicted heatmaps versus measured human gaze (held-out frames)")
+    return save_figure(fig, out_dir, "gaze_metrics")
+
+
+def plot_training_history(histories, out_dir):
+    """Train and validation loss per epoch; a dashed line marks each run's best validation epoch."""
+    fig, ax = plt.subplots(figsize=(7, 4.6), layout="constrained")
+    for i, (label, path) in enumerate(histories):
+        records = load_csv(path)
+        epochs = [int(number(r["epoch"])) for r in records]
+        train, val = [number(r["train_loss"]) for r in records], [number(r["val_loss"]) for r in records]
+        color = f"C{i}"
+        ax.plot(epochs, train, "-", color=color, label=f"{label} train")
+        ax.plot(epochs, val, "--", color=color, label=f"{label} validation")
+        best = int(np.nanargmin(val))
+        ax.scatter(epochs[best], val[best], marker="*", s=90, color=color, zorder=4)
+    ax.set(xlabel="Epoch", ylabel="KL-DTW loss", title="Training history (star = best validation epoch)")
+    ax.grid(alpha=.25)
+    ax.legend(fontsize=8)
+    return save_figure(fig, out_dir, "training_history")
+
+
 def generate_plots(csv_path, out_dir=None, manifest_path=None, clip_name=None, frames=None):
     """Generate supported plots; record skipped figures without losing metric exports."""
     csv_path = Path(csv_path).resolve()
@@ -540,6 +760,20 @@ def generate_plots(csv_path, out_dir=None, manifest_path=None, clip_name=None, f
         def runtime():
             record("runtime", clip, plot_runtime(clip, clip_rows, out_dir, config.get("hardware", manifest.get("hardware"))))
         attempt("runtime", clip, runtime)
+        if present_methods(clip_rows):
+            def method_summary():
+                files, details = plot_method_bdrates(clip, clip_rows, out_dir)
+                record("method_bdrates", clip, files, metrics=details)
+            attempt("method_bdrates", clip, method_summary)
+            def tradeoff():
+                files, details = plot_tradeoff(clip, clip_rows, out_dir)
+                record("tradeoff", clip, files, points=details)
+            attempt("tradeoff", clip, tradeoff)
+            attempt("roi_gap", clip, lambda: record("roi_gap", clip, plot_roi_gap(clip, clip_rows, out_dir)))
+        def qp_distribution():
+            files, details = plot_qp_distribution(clip, config, manifest_dir, out_dir)
+            record("qp_distribution", clip, files, methods=details)
+        attempt("qp_distribution", clip, qp_distribution)
         try:
             pair_u, pair_g, pair = select_bitrate_pair(clip_rows)
         except ValueError as exc:
@@ -591,10 +825,26 @@ def main():
     parser.add_argument("--all", action="store_true", help="Generate the full research figure suite")
     parser.add_argument("--manifest", type=Path, help="Required for spatial figures; auto-discover beside eval_results")
     parser.add_argument("--frames", type=int, nargs="+", help="Zero-based example frames; default: clip midpoint")
+    parser.add_argument("--sensitivity", nargs=2, metavar=("METHOD", "PARAMETER"),
+                        help="BD-rate of METHOD against PARAMETER; supply the sweeps with --runs")
+    parser.add_argument("--runs", nargs="+", metavar="VALUE=CSV", help="Parameter value and results_detailed.csv of each sweep")
+    parser.add_argument("--gaze-summaries", nargs="+", metavar="LABEL=SUMMARY_CSV",
+                        help="evaluate_gaze summary.csv files, e.g. never=.../summary.csv scene=.../summary.csv")
+    parser.add_argument("--history", nargs="+", metavar="LABEL=HISTORY_CSV", help="Training history.csv files")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     try:
-        if args.all:
+        if args.sensitivity or args.gaze_summaries or args.history:
+            target = args.out_dir or OUTPUT_FILE_DIR / "figures"
+            if args.sensitivity:
+                method, parameter = args.sensitivity
+                runs = [(float(value), path) for value, path in parse_pairs(args.runs or [], "--runs")]
+                print("Saved: " + ", ".join(plot_sensitivity(method, parameter, runs, target)[0]))
+            if args.gaze_summaries:
+                print("Saved: " + ", ".join(plot_gaze_metrics(parse_pairs(args.gaze_summaries, "--gaze-summaries"), target)))
+            if args.history:
+                print("Saved: " + ", ".join(plot_training_history(parse_pairs(args.history, "--history"), target)))
+        elif args.all:
             generate_plots(args.csv, args.out_dir, args.manifest, args.clip, args.frames)
         else:
             clip, rows = filter_clip(load_csv(args.csv), args.clip)
