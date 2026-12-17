@@ -51,8 +51,8 @@ For the optional trained static-saliency baseline:
 
 ```bash
 uv sync --locked --extra static-saliency
-uv run --locked --extra static-saliency python -m Baselines.download_static_weights
-uv run --locked --extra static-saliency python -m Encoder.sweep --methods uniform gaze center static_saliency
+uv run --locked --extra static-saliency python -m baselines.download_static_weights
+uv run --locked --extra static-saliency python -m encoder.sweep --methods uniform gaze center static_saliency
 ```
 
 Git is required to obtain the pinned DeepGaze source. Checkpoints and datasets
@@ -83,7 +83,7 @@ does not claim a tested GPU or alternative-wheel lock.
 The Python lock does not pin the operating system, compiler, NVIDIA driver,
 native FFmpeg/x264/libvmaf libraries, data or checkpoint weights, and does not
 guarantee bitwise identical training results. Native encoder setup remains
-in [Encoder/README.md](Encoder/README.md). Record those system inputs with
+in [encoder/README.md](encoder/README.md). Record those system inputs with
 published experiments.
 
 ## Updating dependencies

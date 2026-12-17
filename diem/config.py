@@ -21,7 +21,7 @@ WORK_DIR = Path(__file__).resolve().parent
 #   <DIEM_ROOT>/<video_name>/event_data/*.txt   (one file per subject)
 #   <DIEM_ROOT>/<video_name>/video/*.mp4
 #   <DIEM_ROOT>/<video_name>/audio/*.wav        (not used here)
-DIEM_ROOT = Path(os.environ.get("DIEM_ROOT", WORK_DIR / "DIEM_ROOT")).expanduser().resolve()
+DIEM_ROOT = Path(os.environ.get("DIEM_ROOT", WORK_DIR / "diem_root")).expanduser().resolve()
 
 # Where processed (parsed fixations, heatmaps, extracted frames) get written.
 OUTPUT_ROOT = Path(os.environ.get("DIEM_OUTPUT_ROOT", OUTPUT_FILE_DIR / "diem")).expanduser().resolve()

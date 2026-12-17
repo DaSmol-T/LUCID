@@ -1,6 +1,6 @@
 """Score gaze and static-saliency controls against aligned DIEM heatmaps.
 
-Run from the repository root: python -m Baselines.evaluate_gaze --help
+Run from the repository root: python -m baselines.evaluate_gaze --help
 """
 
 import argparse
@@ -20,9 +20,9 @@ from gazelnn.dataset_stats import (add_statistics_arguments, validate_statistics
 from gazelnn.reset import RESET_MODES, ResetSchedule, check_reset_options
 from gazelnn.timing import DT_POLICY, frame_interval
 from gazelnn.preprocessing import add_preprocessing_argument, resolve_checkpoint_preprocessing, preprocessing_spec
-from DIEM.frame_integrity import read_target_alignment
-from DIEM import config as diem_config
-from DIEM.splits import membership, verify_checkpoint, read_manifest
+from diem.frame_integrity import read_target_alignment
+from diem import config as diem_config
+from diem.splits import membership, verify_checkpoint, read_manifest
 
 
 def load_targets(path):
@@ -99,7 +99,7 @@ def frame_sequences(video, shape, methods, center_sigma, spatial_sigma, temporal
     cap = cv2.VideoCapture(str(video))
     output = {m: [] for m in methods}
     if checkpoint is not None:
-        from Encoder.qp_maps import call_model, apply_spatial_smoothing, reset_model_state, reset_recurrent_state
+        from encoder.qp_maps import call_model, apply_spatial_smoothing, reset_model_state, reset_recurrent_state
         reset_model_state()
         output["gaze"] = []
     try:
@@ -138,7 +138,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--targets", type=Path, help="Aligned DIEM NPZ with heatmaps and valid")
     parser.add_argument("--target-start-index", type=int, default=None,
-                        help="First target for the first decoded video frame; automatic from DIEM metadata, otherwise legacy default 0")
+                        help="First target for the first decoded video frame; automatic from diem metadata, otherwise legacy default 0")
     parser.add_argument("--frames", type=int, help="Explicit prefix length for a smoke run; default: entire aligned sequence")
     parser.add_argument("--video", help="Source video (path, or file name/stem in the input folder), exactly one frame per target heatmap")
     inputs = parser.add_mutually_exclusive_group()
@@ -220,7 +220,7 @@ def main(argv=None):
         frame_interval(target_fps)
         video_fps = None
         if args.video:
-            from Encoder.workflow import video_info
+            from encoder.workflow import video_info
             video_count, _, _, video_fps = video_info(args.video)
             if alignment_record:
                 if file_sha256(args.video) != alignment_record["source_sha256"] or video_count != alignment_record["source_frame_count"]:

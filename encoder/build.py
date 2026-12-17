@@ -9,7 +9,7 @@ import platform
 import shlex
 import subprocess
 
-from Encoder.runtime import find_tool, subprocess_environment
+from encoder.runtime import find_tool, subprocess_environment
 
 WORK_DIR = Path(__file__).resolve().parent
 PACKAGES = ("libavcodec", "libavformat", "libavutil", "libswscale", "x264")
@@ -47,13 +47,13 @@ def build_encoder(output=None, compiler=None, env=None):
                    if (tool := find_tool(name, env=env, required=False))), None)
         if cc is None:
             raise RuntimeError("Install a C compiler (GCC/Clang), or set CC to its executable. "
-                               "See Encoder/README.md for your operating system.")
+                               "See encoder/README.md for your operating system.")
     pkg_config = find_tool("pkg-config", explicit=env.get("PKG_CONFIG"), env=env)
     flags = subprocess.run([pkg_config, "--cflags", "--libs", *PACKAGES],
                            capture_output=True, text=True, env=env)
     if flags.returncode:
         raise RuntimeError("FFmpeg/x264 development libraries are missing or not visible to pkg-config.\n"
-                           + flags.stderr.strip() + "\nSee Encoder/README.md.")
+                           + flags.stderr.strip() + "\nSee encoder/README.md.")
     output = Path(output or encoder_path()).resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     command = [cc, "-std=c99", "-O3", "-Wall", "-Wextra", str(WORK_DIR / "encoder.c"),

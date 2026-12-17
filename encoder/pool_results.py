@@ -1,7 +1,7 @@
 """Pool per-video compression evaluations into cross-video statistics and figures, without re-scoring.
 
 Run after one `run_pipeline.py --video <name> --output-dir "output file/runs/<name>"` per video:
-    python -m Encoder.pool_results --runs-dir "output file/runs"
+    python -m encoder.pool_results --runs-dir "output file/runs"
 Reads <runs-dir>/*/compression_evaluation/results.json and writes <runs-dir>/_pooled/.
 """
 
@@ -80,7 +80,7 @@ def plot_pooled(summary_rows, dataset, out_dir, only=None, prefix="pooled"):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    from Encoder.plot_bdrate import COLORS, METHOD_ORDER, SHORT_NAMES, save_figure
+    from encoder.plot_bdrate import COLORS, METHOD_ORDER, SHORT_NAMES, save_figure
     SHORT_NAMES = {**SHORT_NAMES, **({"gaze": "GazeLNN"} if prefix == "main" else {})}
     rows = [r for r in summary_rows if r.get("anchor_method") == "uniform"]
     methods = [m for m in METHOD_ORDER if any(r["test_method"] == m for r in rows)]
@@ -162,7 +162,7 @@ def main(argv=None):
         coverage = [c for run in runs for c in (run["data"].get("dataset") or {}).get("coverage", [])]
         settings = dict(samples=args.bootstrap_samples, confidence=args.confidence, seed=args.statistics_seed,
                         expected_videos=names)
-        from Encoder.evaluate_compression import SUMMARY_METRICS
+        from encoder.evaluate_compression import SUMMARY_METRICS
         bd_metrics = [key for name, _ in SUMMARY_METRICS for key in (f"bdrate_{name}_pct", f"bd_{name}")]
         bd_rows = [row for row in summary_rows if "anchor_method" in row]
         dataset = dict(videos=names, coverage=coverage,

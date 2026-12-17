@@ -54,7 +54,7 @@ def main(argv=None):
         if 'gaze' in args.tasks and not set(args.methods) - set(GAZE_DERIVED):
             raise ValueError('Gaze evaluation requires at least one control method')
         if 'sweep' in args.tasks and 'gaze' not in args.methods:
-            raise ValueError('The dataset sweep requires gaze for a shared scoring ROI; use Encoder.sweep --roi-source for external ROI maps')
+            raise ValueError('The dataset sweep requires gaze for a shared scoring ROI; use encoder.sweep --roi-source for external ROI maps')
         if 'gaze' in args.tasks and 'gaze' in args.methods and args.checkpoint is None:
             from gazelnn.paths import DIEM_CHECKPOINT
             args.checkpoint = DIEM_CHECKPOINT
@@ -72,18 +72,18 @@ def main(argv=None):
     statistics = ['--bootstrap-samples', str(args.bootstrap_samples), '--confidence', str(args.confidence),
                   '--statistics-seed', str(args.statistics_seed)]
     if 'encode' in args.tasks:
-        from Encoder.encode import main as encode
+        from encoder.encode import main as encode
         encode(shared + selection + encoding + ['--crf', str(args.crf)])
     if 'sweep' in args.tasks:
-        from Encoder.sweep import main as sweep
+        from encoder.sweep import main as sweep
         sweep(shared + selection + encoding + ['--motion-weight', str(args.motion_weight), '--reset-interval', str(args.reset_interval), '--methods', *args.methods, '--crfs', *map(str, args.crfs)])
     if 'compression' in args.tasks:
-        from Encoder.evaluate_compression import main as compression
+        from encoder.evaluate_compression import main as compression
         command = ['--manifest', str(args.output_dir / 'manifest.json'),
                    '--out-dir', str(args.output_dir / 'compression_evaluation'), *statistics]
         compression(command + (['--no-plots'] if args.no_plots else []))
     if 'gaze' in args.tasks:
-        from Baselines.evaluate_gaze import main as gaze
+        from baselines.evaluate_gaze import main as gaze
         command = ['--input-dir', str(args.input_dir), '--out-dir', str(args.output_dir / 'gaze_evaluation'), *selection,
                    '--split', args.split, *statistics,
                    '--methods', *[m for m in args.methods if m not in GAZE_DERIVED]]

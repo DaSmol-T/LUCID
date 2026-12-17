@@ -14,9 +14,9 @@ from gazelnn.paths import (STATIC_SALIENCY_CHECKPOINT, INPUT_VIDEO_DIR, OUTPUT_F
 from gazelnn.reset import DEFAULT_RESET_INTERVAL
 from gazelnn.timing import DT_POLICY
 
-from Encoder.runtime import subprocess_environment
-from Encoder.workflow import encode_video, prepare_qp_maps, select_encoder, validate_qp_maps, video_info
-from Encoder.baseline_qp_maps import binarize_maps, fuse_maps, generate_maps
+from encoder.runtime import subprocess_environment
+from encoder.workflow import encode_video, prepare_qp_maps, select_encoder, validate_qp_maps, video_info
+from encoder.baseline_qp_maps import binarize_maps, fuse_maps, generate_maps
 
 from gazelnn.preprocessing import add_preprocessing_argument
 
@@ -119,7 +119,7 @@ def main(argv=None):
         pending.write_text(json.dumps(manifest, indent=2, allow_nan=False), encoding='utf-8')
         pending.replace(output / 'manifest.json')
         if args.evaluate:
-            from Encoder.evaluate_compression import main as evaluate
+            from encoder.evaluate_compression import main as evaluate
             evaluate(['--manifest', str(output / 'manifest.json'), '--out-dir', str(output / 'compression_evaluation')])
     except (RuntimeError, ValueError, OSError, subprocess.CalledProcessError) as exc:
         parser.exit(1, f'Sweep failed: {exc}\n')

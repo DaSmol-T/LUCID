@@ -12,7 +12,7 @@ from gazelnn.timing import DT_POLICY, frame_interval
 from gazelnn.paths import DIEM_CHECKPOINT, PROJECT_ROOT, file_sha256
 from gazelnn.preprocessing import resolve_checkpoint_preprocessing, preprocessing_implementation_sha256
 
-from Encoder.build import build_encoder, encoder_path, is_current_encoder
+from encoder.build import build_encoder, encoder_path, is_current_encoder
 
 
 def run_cmd(command, env=None):
@@ -29,7 +29,7 @@ def select_encoder(explicit=None, skip_build=False, compiler=None, env=None):
     path = Path(explicit or encoder_path()).resolve()
     if skip_build or explicit:
         if not path.is_file():
-            raise RuntimeError(f"Encoder does not exist: {path}. Run python -m Encoder.build first.")
+            raise RuntimeError(f"Encoder does not exist: {path}. Run python -m encoder.build first.")
         return path
     if compiler is None and is_current_encoder(path):
         print(f"Using encoder built from the current source: {path}")
@@ -94,7 +94,7 @@ def prepare_qp_maps(video, qp_dir, reuse=False, env=None, qp_min=-3, qp_max=10,
         print(f"Reusing validated QP maps: {qp_dir}")
         return None  # Generation time was not measured during this run.
     start = time.perf_counter()
-    command = [sys.executable, "-m", "Encoder.qp_maps", "--video_path", video,
+    command = [sys.executable, "-m", "encoder.qp_maps", "--video_path", video,
              "--output_dir", qp_dir, "--qp_min", qp_min, "--qp_max", qp_max,
              "--spatial_sigma", spatial_sigma, "--temporal_alpha", temporal_alpha]
     if checkpoint is not None:

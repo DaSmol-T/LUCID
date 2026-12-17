@@ -29,8 +29,8 @@ from typing import Dict, List, Tuple
 import numpy as np
 from scipy.ndimage import gaussian_filter
 
-from DIEM import config as cfg
-from DIEM.frame_integrity import target_alignment_record, read_target_alignment
+from diem import config as cfg
+from diem.frame_integrity import target_alignment_record, read_target_alignment
 from gazelnn.paths import file_sha256
 
 

@@ -31,7 +31,7 @@ class StaticSaliency:
 
         self.checkpoint = Path(checkpoint).expanduser().resolve()
         if not self.checkpoint.is_file():
-            raise FileNotFoundError("Missing trained static-saliency weights. Run python -m Baselines.download_static_weights")
+            raise FileNotFoundError("Missing trained static-saliency weights. Run python -m baselines.download_static_weights")
         digest = file_sha256(self.checkpoint)
         if WEIGHTS_SHA256 is not None and digest != WEIGHTS_SHA256:
             raise ValueError("Static-saliency weights differ from the pinned trained release")

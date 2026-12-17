@@ -9,8 +9,8 @@ import subprocess
 from gazelnn.paths import (INPUT_VIDEO_DIR, OUTPUT_FILE_DIR, discover_videos, video_id,
                            compressed_names, reserve_compressed_names)
 
-from Encoder.runtime import subprocess_environment
-from Encoder.workflow import encode_video, prepare_qp_maps, select_encoder, video_info
+from encoder.runtime import subprocess_environment
+from encoder.workflow import encode_video, prepare_qp_maps, select_encoder, video_info
 
 from gazelnn.preprocessing import add_preprocessing_argument
 

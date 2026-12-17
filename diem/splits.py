@@ -8,7 +8,7 @@ import numpy as np
 
 from gazelnn.paths import file_sha256
 from gazelnn.timing import DT_POLICY
-from DIEM import config as cfg
+from diem import config as cfg
 
 PARTITIONS = ("train", "val", "test")
 

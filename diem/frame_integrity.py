@@ -22,7 +22,7 @@ def target_alignment_record(source, count, fps):
 
 def read_target_alignment(data):
     if "alignment_json" not in data or "frame_numbers" not in data:
-        raise ValueError("Targets lack frame/source alignment metadata; rebuild with DIEM/build_heatmaps.py")
+        raise ValueError("Targets lack frame/source alignment metadata; rebuild with diem/build_heatmaps.py")
     record = json.loads(str(data["alignment_json"]))
     count = record.get("source_frame_count", 0)
     if record.get("version") != 1 or not isinstance(count, int) or count <= 0 or \

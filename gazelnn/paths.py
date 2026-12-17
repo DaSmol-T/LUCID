@@ -7,10 +7,10 @@ import re
 import json
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-OSIE_DATA_ROOT = PROJECT_ROOT / "OSIE"
+OSIE_DATA_ROOT = PROJECT_ROOT / "osie"
 MIT_DATA_ROOT = PROJECT_ROOT / "mit_lowres_highres_only"
-OSIE_CHECKPOINT = PROJECT_ROOT / "checkpoints" / "OSIE_model.pt"
-DIEM_CHECKPOINT = PROJECT_ROOT / "DIEM" / "DIEM_model.pt"
+OSIE_CHECKPOINT = PROJECT_ROOT / "checkpoints" / "osie_model.pt"
+DIEM_CHECKPOINT = PROJECT_ROOT / "diem" / "diem_model.pt"
 STATIC_SALIENCY_CHECKPOINT = PROJECT_ROOT / "checkpoints" / "deepgaze1.pth"
 
 # Shared by every video entry point. Overrides are useful for mounted datasets.

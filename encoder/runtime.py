@@ -30,5 +30,5 @@ def find_tool(name, explicit=None, env=None, required=True):
                 return str(path.resolve())
     if required:
         raise RuntimeError(f"Cannot find {candidate!r}. Install it and add it to PATH, "
-                           "or provide its executable path explicitly. See Encoder/README.md.")
+                           "or provide its executable path explicitly. See encoder/README.md.")
     return None

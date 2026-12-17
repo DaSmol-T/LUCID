@@ -192,7 +192,7 @@ def main(sys_args=None):
         default=None,
         help="Path to the video file. If specified, heatmaps will be generated frame-by-frame using the model.",
     )
-    parser.add_argument("--checkpoint", type=Path, help="Trained DIEM checkpoint; default: DIEM/DIEM_model.pt (resolved from the project root).")
+    parser.add_argument("--checkpoint", type=Path, help="Trained DIEM checkpoint; default: diem/diem_model.pt (resolved from the project root).")
     parser.add_argument(
         "--output_dir",
         type=Path,

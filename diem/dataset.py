@@ -39,11 +39,11 @@ import numpy as np
 from gazelnn.timing import frame_interval
 from gazelnn.preprocessing import GazePreprocessor, normalize_rgb_tensor
 from gazelnn.paths import file_sha256
-from DIEM.frame_integrity import validate_frame_cache, validate_frame_file, read_target_alignment
+from diem.frame_integrity import validate_frame_cache, validate_frame_file, read_target_alignment
 
-from DIEM import config as cfg
-from DIEM.splits import persisted_split
-from DIEM.splits import read_manifest
+from diem import config as cfg
+from diem.splits import persisted_split
+from diem.splits import read_manifest
 
 try:
     import torch

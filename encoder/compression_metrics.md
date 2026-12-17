@@ -3,12 +3,12 @@
 See [platform setup](README.md) for Windows, Linux and macOS. Run from the project directory, using Python with the project dependencies installed:
 
 ```bash
-python -m Encoder.evaluate_compression --manifest Encoder/ablation_out/manifest.json --out_dir Encoder/ablation_out/eval_results
-python -m Encoder.plot_bdrate --all --csv Encoder/ablation_out/eval_results/results_detailed.csv --manifest Encoder/ablation_out/manifest.json
-python -m Encoder.plot_bdrate --metric psnr_roi
-python -m Encoder.plot_bdrate --metric ssim_roi
-python -m Encoder.plot_bdrate --metric ms_ssim_global
-python -m Encoder.plot_bdrate --metric vmaf_global
+python -m encoder.evaluate_compression --manifest encoder/ablation_out/manifest.json --out_dir encoder/ablation_out/eval_results
+python -m encoder.plot_bdrate --all --csv encoder/ablation_out/eval_results/results_detailed.csv --manifest encoder/ablation_out/manifest.json
+python -m encoder.plot_bdrate --metric psnr_roi
+python -m encoder.plot_bdrate --metric ssim_roi
+python -m encoder.plot_bdrate --metric ms_ssim_global
+python -m encoder.plot_bdrate --metric vmaf_global
 ```
 
 Evaluation now generates research figures automatically in `out_dir/plots/`, as both PNG and PDF. The suite includes:

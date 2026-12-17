@@ -12,27 +12,27 @@ __pycache__/
 mit_lowres_highres_only/
 
 # Diem Dataset
-DIEM/DIEM_Processed/
-DIEM/DIEM_ROOT/
-DIEM/DIEM_model.history.json
-DIEM/DIEM_model.pt.training.json
+diem/diem_processed/
+diem/diem_root/
+diem/diem_model.history.json
+diem/diem_model.pt.training.json
 
 # Checkpoints
 checkpoints/README.md
 checkpoints/*.json
-checkpoints/OSIE_fixed.pt
+checkpoints/osie_fixed.pt
 
-# Encoder/ Ablation studies
-Encoder/empty_qp_dir/
-Encoder/qp_dir/
-Encoder/ablation_out/eval_results/vmaf_logs
-Encoder/ablation_out/eval_results/per_frame
-Encoder/ablation_out/eval_results/run.log
-Encoder/ablation_out/eval_results/plots/plots.json
-Encoder/ablation_out/eval_results/plots/README.md
-Encoder/encoder.exe
-Encoder/encoder.build.json
-Encoder/encoder
+# encoder/ Ablation studies
+encoder/empty_qp_dir/
+encoder/qp_dir/
+encoder/ablation_out/eval_results/vmaf_logs
+encoder/ablation_out/eval_results/per_frame
+encoder/ablation_out/eval_results/run.log
+encoder/ablation_out/eval_results/plots/plots.json
+encoder/ablation_out/eval_results/plots/README.md
+encoder/encoder.exe
+encoder/encoder.build.json
+encoder/encoder
 
 venv/
 pyproject.toml

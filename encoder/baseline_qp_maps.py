@@ -7,7 +7,7 @@ import time
 
 import numpy as np
 
-from Baselines.maps import FrameControl, qp_offsets
+from baselines.maps import FrameControl, qp_offsets
 from gazelnn.paths import STATIC_SALIENCY_CHECKPOINT
 
 
@@ -19,7 +19,7 @@ def generate_maps(video, output_dir, method, qp_min=-3, qp_max=10,
     if method == "static_saliency":
         if temporal_alpha != 1:
             raise ValueError("Static saliency requires temporal_alpha=1 for independent per-frame inference")
-        from Baselines.static_saliency import StaticSaliency
+        from baselines.static_saliency import StaticSaliency
         control = StaticSaliency(static_checkpoint, spatial_sigma=spatial_sigma)
     else:
         control = FrameControl(method, center_sigma=center_sigma, spatial_sigma=spatial_sigma,

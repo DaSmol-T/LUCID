@@ -2,7 +2,7 @@
 Fine-tuning loop for GazeLLNArch on continuous video (DIEM), building on
 dataset.py's contiguous-chunk Dataset -- rewritten against the ACTUAL model in
 gazelnn/model.py and the real training conventions in train_osie.py (which
-produced OSIE_model.pt), not an earlier draft. Concretely, this version
+produced osie_model.pt), not an earlier draft. Concretely, this version
 matches (and was verified against, see the chat writeup) the following:
 
   1. forward() takes precomputed `vis_features` (B, 960), not raw images --
@@ -55,12 +55,12 @@ from torch.utils.data import DataLoader
 from pathlib import Path
 
 
-from DIEM import config as cfg
-from DIEM.dataset import build_datasets, VideoOrderedBatchSampler, validate_chunk_dataset
+from diem import config as cfg
+from diem.dataset import build_datasets, VideoOrderedBatchSampler, validate_chunk_dataset
 from gazelnn.heatmaps import center_gaussian
 from gazelnn.model import GazeLLNArch, load_model_weights
 from gazelnn.paths import OSIE_CHECKPOINT, DIEM_CHECKPOINT, OUTPUT_FILE_DIR, source_files
-from DIEM.splits import training_split_binding, read_manifest
+from diem.splits import training_split_binding, read_manifest
 from gazelnn.provenance import TrainingRecorder, diem_loader_record, fingerprint, architecture_record
 from gazelnn.exports import RunExport, export_training_results
 from gazelnn.preprocessing import training_preprocessing
@@ -326,7 +326,7 @@ def fine_tune(
             temporal_policy=cfg.RECURRENT_STATE_POLICY,
             loss_pooling="mean over valid frames in each batch; epoch loss weighted by valid-frame count",
             initial_heatmap="center Gaussian, sigma=1.5 grid pixels"),
-        sources=source_files("finetune_diem.py", "DIEM/config.py", "DIEM/dataset.py", "DIEM/splits.py", "DIEM/build_heatmaps.py",
+        sources=source_files("finetune_diem.py", "diem/config.py", "diem/dataset.py", "diem/splits.py", "diem/build_heatmaps.py",
                              *(f"gazelnn/{name}.py" for name in ("model", "timing", "provenance", "preprocessing"))))
 
     effective_train_backbone = train_backbone if unfreeze_backbone_after_epoch is None else False
@@ -442,7 +442,7 @@ def main(argv=None):
                          diem_settings={name: value for name, value in vars(cfg).items() if name.isupper()})
     try:
         run = RunExport(args.output_dir, "diem_training", configuration,
-                        sources=source_files("finetune_diem.py", "DIEM/config.py", "DIEM/dataset.py", "DIEM/frame_integrity.py",
+                        sources=source_files("finetune_diem.py", "diem/config.py", "diem/dataset.py", "diem/frame_integrity.py",
                                              *(f"gazelnn/{name}.py" for name in ("model", "preprocessing", "exports"))))
         with run.run():
             train_ds, val_ds, test_ds = build_datasets(processed_root=args.processed_root,

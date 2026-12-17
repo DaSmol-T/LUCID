@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Export compression research figures as PNG and PDF, without re-encoding.
 
-Single RD plot: python -m Encoder.plot_bdrate --metric psnr_roi
-Full suite:     python -m Encoder.plot_bdrate --all --manifest manifest.json
+Single RD plot: python -m encoder.plot_bdrate --metric psnr_roi
+Full suite:     python -m encoder.plot_bdrate --all --manifest manifest.json
 Evaluation automatically calls generate_plots() after exporting its metrics.
 """
 
@@ -22,7 +22,7 @@ import numpy as np
 
 from gazelnn.paths import OUTPUT_FILE_DIR
 
-from Encoder.evaluate_compression import (bd_rate, validate_rd, SUMMARY_METRICS,
+from encoder.evaluate_compression import (bd_rate, validate_rd, SUMMARY_METRICS,
                                    load_roi_source, resolve_manifest_path, to_luma)
 
 log = logging.getLogger("eval_compression")

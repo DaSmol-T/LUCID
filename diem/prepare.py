@@ -8,13 +8,13 @@ import csv
 import subprocess
 import sys
 
-from DIEM import config as cfg
+from diem import config as cfg
 from gazelnn.paths import PROJECT_ROOT
 
 
 def run_script(module, *args):
-    print(f"Starting DIEM.{module}...", flush=True)
-    subprocess.run([sys.executable, "-m", f"DIEM.{module}", *args], cwd=PROJECT_ROOT, check=True)
+    print(f"Starting diem.{module}...", flush=True)
+    subprocess.run([sys.executable, "-m", f"diem.{module}", *args], cwd=PROJECT_ROOT, check=True)
 
 
 def main(argv=None):

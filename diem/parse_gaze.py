@@ -22,7 +22,7 @@ from typing import List
 
 import numpy as np
 
-from DIEM import config as cfg
+from diem import config as cfg
 
 
 @dataclass

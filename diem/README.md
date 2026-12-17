@@ -2,13 +2,13 @@
 
 This guide describes the current entry points and defaults in `config.py`,
 `dataset.py` and the root `finetune_diem.py`. Run commands from the repository root using
-[the locked Python environment](../ENVIRONMENT.md).
+[the locked Python environment](../environment.md).
 
 ## Inventory and validation scope
 
 At this documentation refresh (2026-10-15), the default raw root contains
 **82 video folders**, each with `event_data/*.txt`. Their identifiers match
-`DIEM/splits.json`: **58 train, 12 validation and 12 test**, split seed 0.
+`diem/splits.json`: **58 train, 12 validation and 12 test**, split seed 0.
 These checks establish folder inventory and split membership only. They do
 not establish that every clip has been decoded, calibrated, aligned, trained
 on or evaluated successfully.
@@ -31,12 +31,12 @@ The table uses paths relative to the project root:
 
 | Purpose | Default | Override |
 |---|---|---|
-| Raw subject annotations | `DIEM/DIEM_ROOT/<video_name>/event_data/*.txt` | `DIEM_ROOT` |
-| Stimulus videos | `DIEM/DIEM_ROOT/<video_name>/video/<filename>.<extension>` | `DIEM_ROOT` |
+| Raw subject annotations | `diem/diem_root/<video_name>/event_data/*.txt` | `DIEM_ROOT` |
+| Stimulus videos | `diem/diem_root/<video_name>/video/<filename>.<extension>` | `DIEM_ROOT` |
 | Prepared annotations, frames and calibration report | `output file/diem/` | `DIEM_OUTPUT_ROOT`, or `GAZELNN_OUTPUT_DIR` with `/diem` appended |
-| Persisted split | `DIEM/splits.json` | `DIEM_SPLIT_MANIFEST`; training also accepts `--split-manifest` |
-| Initial trained weights | `checkpoints/OSIE_model.pt` | `--pretrained-checkpoint`, or `--from-scratch` |
-| Fine-tuned weights | `DIEM/DIEM_model.pt` | `--checkpoint` |
+| Persisted split | `diem/splits.json` | `DIEM_SPLIT_MANIFEST`; training also accepts `--split-manifest` |
+| Initial trained weights | `checkpoints/osie_model.pt` | `--pretrained-checkpoint`, or `--from-scratch` |
+| Fine-tuned weights | `diem/diem_model.pt` | `--checkpoint` |
 | Training reports | `output file/diem_training/<checkpoint stem>/` | `GAZELNN_OUTPUT_DIR`, or `--output-dir` |
 
 Each raw annotation folder must contain exactly one supported stimulus in
@@ -51,7 +51,7 @@ pattern; `video_files()` uses the supported-extension list.
 Training `--processed-root` selects prepared data, and `--frames-root`
 defaults to its `frames/` subfolder. These flags do not redirect preparation
 scripts: set the environment paths before running those scripts when using
-another prepared root. An existing `DIEM/DIEM_Processed/` folder is a legacy
+another prepared root. An existing `diem/diem_processed/` folder is a legacy
 location, not the current default. Its files must meet the current integrity
 contracts before they can be used for training.
 
@@ -61,16 +61,16 @@ Extract the raw annotations and stimulus videos into the configured raw root.
 The original DIEM archive layout uses the existing defaults:
 
 ```text
-DIEM/DIEM_ROOT/<video_name>/event_data/<subject>.txt
-DIEM/DIEM_ROOT/<video_name>/video/<video_name>.mp4
+diem/diem_root/<video_name>/event_data/<subject>.txt
+diem/diem_root/<video_name>/video/<video_name>.mp4
 ```
 
 Run the preparation stages in order:
 
 ```bash
-uv run --locked python -m DIEM.parse_gaze
-uv run --locked python -m DIEM.build_heatmaps
-uv run --locked python -m DIEM.extract_frames
+uv run --locked python -m diem.parse_gaze
+uv run --locked python -m diem.build_heatmaps
+uv run --locked python -m diem.extract_frames
 ```
 
 Parsing and frame extraction enumerate raw video folders. Heatmap generation
@@ -90,7 +90,7 @@ Review `calibration_report.csv` and inspect overlays after frames have been
 extracted. For example, this identifier exists in the current cohort:
 
 ```bash
-uv run --locked python -m DIEM.inspect_calibration 50_people_brooklyn_no_voices_1280x720 --frames 5
+uv run --locked python -m diem.inspect_calibration 50_people_brooklyn_no_voices_1280x720 --frames 5
 ```
 
 The inspector also accepts `--videos` with comma-separated identifiers. It
@@ -106,7 +106,7 @@ Check the current cohort against the persisted split, then start the actual
 training entry point:
 
 ```bash
-uv run --locked python -m DIEM.splits
+uv run --locked python -m diem.splits
 uv run --locked python finetune_diem.py
 ```
 
@@ -132,7 +132,7 @@ Omit `--skip-existing` when regenerating affected data. After a calibration
 change, rebuild the affected targets and review their overlays again:
 
 ```bash
-uv run --locked python -m DIEM.build_heatmaps --videos 50_people_brooklyn_no_voices_1280x720
+uv run --locked python -m diem.build_heatmaps --videos 50_people_brooklyn_no_voices_1280x720
 ```
 
 The report merges the rebuilt video's row with existing rows. An old row's
@@ -141,7 +141,7 @@ After raw annotation changes, reparse first and then rebuild targets.
 
 ### Convenience wrapper
 
-`uv run --locked python -m DIEM.prepare` invokes parsing, heatmap
+`uv run --locked python -m diem.prepare` invokes parsing, heatmap
 building and frame extraction, then inspects videos whose report rows have
 `needs_review == "no"`. It does not train: run `python finetune_diem.py`
 afterwards. It does not pause for human review or inspect the flagged set automatically. If no videos are selected for inspection,
@@ -273,8 +273,8 @@ normalization. These checks add startup and read cost.
 Older targets and frame caches require regeneration without `--skip-existing`:
 
 ```bash
-uv run --locked python -m DIEM.build_heatmaps
-uv run --locked python -m DIEM.extract_frames
+uv run --locked python -m diem.build_heatmaps
+uv run --locked python -m diem.extract_frames
 ```
 
 Extraction stages the new files before replacing the cache and removes
@@ -311,13 +311,13 @@ historical weights without declarations retain unknown training history.
 Changing inference preprocessing does not retrain weights. A new consistent
 experiment requires matching preparation, training, inference and regenerated
 QP maps. DeepGaze's separate model-specific preprocessing is documented in
-[Baselines/README.md](../Baselines/README.md).
+[baselines/README.md](../baselines/README.md).
 
 ## Frozen splits, checkpoints and run exports
 
-`DIEM/splits.json` freezes the present 82 identifiers at 58/12/12, seed 0.
+`diem/splits.json` freezes the present 82 identifiers at 58/12/12, seed 0.
 For a smaller prepared cohort, create a separately named manifest with
-`DIEM.splits --output` and `--videos`, listing at least three available
+`diem.splits --output` and `--videos`, listing at least three available
 identifiers. Select that file with `--split-manifest` or
 `DIEM_SPLIT_MANIFEST`.
 Prepared data must match that complete cohort. `--extend` appends new raw

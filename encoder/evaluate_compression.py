@@ -5,7 +5,7 @@ evaluate_compression.py
 Ablation evaluation harness for gaze, uniform and other allocation baselines.
 
 Given a reference (source) video and a set of already-encoded variants
-(produced separately, e.g. via Encoder/encode.py with and without
+(produced separately, e.g. via encoder/encode.py with and without
 per-macroblock QP offsets), this script computes, per variant:
 
     - Bitrate (kbps) / file size
@@ -106,7 +106,7 @@ from gazelnn.paths import OUTPUT_FILE_DIR
 from gazelnn.dataset_stats import (add_statistics_arguments, validate_statistics, aggregate_records,
                                 paired_comparisons, statistics_protocol, write_dataset_report)
 
-from Encoder.runtime import find_tool
+from encoder.runtime import find_tool
 
 # --------------------------------------------------------------------------- #
 # Logging setup (console + run.log, attached once out_dir is known)
@@ -347,7 +347,7 @@ def compute_vmaf(ref_path: Path, dist_path: Path, model_path: Optional[str], wor
 
 
 # ROI / periphery masks, derived from the saliency-driven QP offsets already
-# written by Encoder/qp_maps.py (metadata.json + qpoffset_NNNNNN.bin)
+# written by encoder/qp_maps.py (metadata.json + qpoffset_NNNNNN.bin)
 
 def write_frame_metrics(result, work_dir, series):
     """Compact frame CSV for fresh temporal plots, separate from results.json."""
@@ -389,7 +389,7 @@ def vmaf_windowed_averages(per_frame_scores: list, window: int = 20) -> list:
 
 
 # ROI / periphery masks, derived from the saliency-driven QP offsets already
-# written by Encoder/qp_maps.py (metadata.json + qpoffset_NNNNNN.bin)
+# written by encoder/qp_maps.py (metadata.json + qpoffset_NNNNNN.bin)
 
 @dataclass
 class RoiSource:
@@ -435,7 +435,7 @@ def load_roi_source(qp_dir: Path) -> RoiSource:
     if not meta_path.exists():
         raise FileNotFoundError(
             f"No metadata.json in {qp_dir}. Expected the output directory of "
-            f"Encoder/qp_maps.py (per-frame qpoffset_*.bin + metadata.json)."
+            f"encoder/qp_maps.py (per-frame qpoffset_*.bin + metadata.json)."
         )
     with open(meta_path) as f:
         meta = json.load(f)
@@ -469,13 +469,6 @@ def squared_error_map(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     a = a.astype(np.float32, copy=False)
     b = b.astype(np.float32, copy=False)
     return (a - b) ** 2
-
-
-def psnr_from_se_map(se_map: np.ndarray, mask: Optional[np.ndarray] = None) -> float:
-    vals = se_map[mask] if mask is not None else se_map
-    if vals.size == 0:
-        return float("nan")
-    return psnr_from_mse(float(np.mean(vals, dtype=np.float64)))
 
 
 def psnr_from_mse(mse: float) -> float:
@@ -619,7 +612,7 @@ def make_cuda_scorer(device):
     if device == "cpu":
         return None
     try:
-        from Encoder.compression_cuda import TorchFrameScorer, torch
+        from encoder.compression_cuda import TorchFrameScorer, torch
         if not torch.cuda.is_available():
             raise RuntimeError("PyTorch cannot access a CUDA GPU")
         scorer = TorchFrameScorer()
@@ -1427,7 +1420,7 @@ def main(argv=None):
 
         if not args.no_plots:
             try:
-                from Encoder.plot_bdrate import generate_plots
+                from encoder.plot_bdrate import generate_plots
                 plot_index = generate_plots(args.out_dir / "results_detailed.csv",
                                             manifest_path=args.manifest, frames=args.plot_frames)
                 with (args.out_dir / "report.md").open("a", encoding="utf-8") as f:

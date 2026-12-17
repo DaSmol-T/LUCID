@@ -21,24 +21,24 @@ The adapter uses the authors' [DeepGaze implementation](https://github.com/matth
 
 ```bash
 uv sync --locked --extra static-saliency
-uv run --locked --extra static-saliency python -m Baselines.download_static_weights
+uv run --locked --extra static-saliency python -m baselines.download_static_weights
 ```
 
-The dependency lock includes the optional baseline and its transitive dependencies; see [environment setup](../ENVIRONMENT.md). Use `uv run --locked --extra static-saliency python ...` for commands using this baseline. The weights have been downloaded in this checkout. Both downloader and runtime verify the pinned checksum; inference performs no network fetch and fails if trained weights or the pinned package are absent. The large weight file is excluded from normal Git tracking; its retrieval script and provenance are retained.
+The dependency lock includes the optional baseline and its transitive dependencies; see [environment setup](../environment.md). Use `uv run --locked --extra static-saliency python ...` for commands using this baseline. The weights have been downloaded in this checkout. Both downloader and runtime verify the pinned checksum; inference performs no network fetch and fails if trained weights or the pinned package are absent. The large weight file is excluded from normal Git tracking; its retrieval script and provenance are retained.
 
 Every frame is resized to 384×256, passed as RGB in 0..255 through the model's own normalizer, and converted from log density to probability. The center prior is explicitly uniform. The probability map is reduced to the same 32×48 grid used by GazeLNN, then receives the selected spatial smoothing. There is no recurrent state or temporal EMA in this baseline; selecting it requires `--temporal-alpha 1`.
 
 ## Compression
 
 ```bash
-python -m Encoder.sweep \
+python -m encoder.sweep \
   --input-dir "input video" \
   --output-dir "output file" \
-  --checkpoint DIEM/DIEM_model.pt \
+  --checkpoint diem/diem_model.pt \
   --methods uniform gaze center motion static_saliency \
   --crfs 18 21 24 27 30 33
 
-python -m Encoder.evaluate_compression \
+python -m encoder.evaluate_compression \
   --manifest "output file/manifest.json" \
   --out_dir "output file/compression_evaluation"
 ```
@@ -62,19 +62,19 @@ QP metadata and gaze results record policy/FPS/seconds. Gaze map reuse rejects l
 ## Persisted video splits
 
 ```bash
-python -m DIEM.splits
+python -m diem.splits
 ```
 
-`DIEM/splits.json` currently records **58 train / 12 validation / 12 test** video names from the 82 available raw clips, seed 0. It defines a new experiment cohort; it does not reconstruct the training history of the existing DIEM checkpoint.
+`diem/splits.json` currently records **58 train / 12 validation / 12 test** video names from the 82 available raw clips, seed 0. It defines a new experiment cohort; it does not reconstruct the training history of the existing DIEM checkpoint.
 
 Training uses the recorded lists instead of recomputing membership. Reordering discovery does not change assignments. Added/missing prepared videos cause an error, rather than a new split. Prepare the full recorded cohort, or choose a separately named manifest and matching processed-data cohort. `DIEM_SPLIT_MANIFEST` overrides the default manifest path, and `DIEM_OUTPUT_ROOT` selects the processed root.
 
 ```bash
 # Define a smaller, explicit cohort of at least three available videos.
-python -m DIEM.splits --output DIEM/my_splits.json --videos VIDEO_A VIDEO_B VIDEO_C
+python -m diem.splits --output diem/my_splits.json --videos VIDEO_A VIDEO_B VIDEO_C
 
 # Append new raw videos to train, leaving every existing membership unchanged.
-python -m DIEM.splits --extend
+python -m diem.splits --extend
 ```
 
 `--overwrite` explicitly regenerates assignments and invalidates previous checkpoint provenance. Use it only for a deliberate new experiment. `--seed`, `--val-fraction` and `--test-fraction` set initial creation parameters. Persisted parameters are read back by training.
@@ -86,13 +86,13 @@ Each best DIEM checkpoint now gets `<checkpoint>.training.json`, binding its exa
 The evaluator compares heatmap distributions using KL(GT‖prediction), histogram intersection, spatial CC and centroid distance in grid pixels. It masks invalid targets identically for every method. Uniform-map CC is undefined and exported as null with a count. These are not individual fixation/scanpath scores.
 
 ```bash
-python -m Baselines.evaluate_gaze \
+python -m baselines.evaluate_gaze \
   --targets "output file/diem/heatmaps/HELD_OUT_VIDEO.npz" \
   --target-start-index 1 \
   --video "input video/HELD_OUT_VIDEO.mp4" \
-  --checkpoint DIEM/DIEM_model.pt \
+  --checkpoint diem/diem_model.pt \
   --methods uniform center motion static_saliency \
-  --split-manifest DIEM/splits.json \
+  --split-manifest diem/splits.json \
   --out-dir "output file/gaze_evaluation"
 ```
 
@@ -100,7 +100,7 @@ The default partition is `test`. The target stem (or explicit `--video-name`) mu
 
 Use `--split train` or `--split val` for explicitly named diagnostic partitions. `--allow-unverified-checkpoint` allows historical weights/predictions with missing provenance and labels results unverified. `--no-split-check` is an explicit diagnostic bypass, with no held-out claim. Membership/provenance status and manifest hash are recorded in the report/JSON. Membership checks establish consistency with the recorded DIEM experiment, not independent auditing of pretraining data.
 
-The existing `DIEM_model.pt` predates split recording, so a strict held-out claim for it needs documented training history or retraining with the frozen cohort. The earlier news-video example belongs to train under the new manifest and must not be presented as a test result.
+The existing `diem_model.pt` predates split recording, so a strict held-out claim for it needs documented training history or retraining with the frozen cohort. The earlier news-video example belongs to train under the new manifest and must not be presented as a test result.
 
 DIEM target arrays leave entry zero unused; `--target-start-index 1` aligns video frame zero with annotation frame one. Use `--frames N` for an explicit prefix. Counts, grids and rates are checked; exact content/timestamp alignment is still the caller's responsibility. `--predictions PATH` replaces checkpoint inference with saved maps; model inference writes `predictions.npz` for reuse.
 
@@ -115,7 +115,7 @@ Temporary checks verified frozen splits, explicit extension, membership rejectio
 Omit `--targets` to discover all source videos in `input video/`; each needs `<video stem>.npz` in `--targets-dir` (default `output file/diem/heatmaps`). `--out-dir` defaults to `output file/gaze_evaluation`. All clips use the same selected controls, alignment defaults and split-verification policy. Each recurrent model and motion control resets at clip boundaries. Missing targets and duplicate identifiers fail rather than changing the cohort silently.
 
 ```bash
-python -m Baselines.evaluate_gaze --input-dir "input video" --targets-dir "output file/diem/heatmaps" --target-start-index 1 --checkpoint DIEM/DIEM_model.pt --methods uniform center motion
+python -m baselines.evaluate_gaze --input-dir "input video" --targets-dir "output file/diem/heatmaps" --target-start-index 1 --checkpoint diem/diem_model.pt --methods uniform center motion
 ```
 
 For heterogeneous filenames, saved predictions or per-clip alignment, pass `--dataset-manifest PATH`. Paths are relative to that JSON file:

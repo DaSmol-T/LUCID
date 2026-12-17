@@ -56,8 +56,8 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-from DIEM import config as cfg
-from DIEM.build_heatmaps import get_native_resolution, fit_calibration, _load_subject_fixations
+from diem import config as cfg
+from diem.build_heatmaps import get_native_resolution, fit_calibration, _load_subject_fixations
 
 
 def active_fixations_at_frame(subjects: dict, frame_idx: int):

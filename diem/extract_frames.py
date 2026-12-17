@@ -12,10 +12,10 @@ import tempfile
 import cv2
 from pathlib import Path
 
-from DIEM import config as cfg
+from diem import config as cfg
 from gazelnn.preprocessing import resize_rgb_image, preprocessing_spec, preprocessing_implementation_sha256
 from gazelnn.paths import file_sha256
-from DIEM.frame_integrity import validate_frame_cache
+from diem.frame_integrity import validate_frame_cache
 
 
 def extract_frames_for_video(video_dir: Path, frames_root: Path) -> None:
