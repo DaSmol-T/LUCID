@@ -1,4 +1,6 @@
-# GazeLNN video compression
+# LUCID: Liquid-network Unified Compression through Intelligent Distribution
+
+LUCID is a saliency-guided foveated video compression pipeline. It turns the gaze predictions of GazeLNN, a liquid-network (CfC) scanpath model, into per-macroblock QP offsets for a modified libx264 encoder. GazeLNN is the name of the underlying architecture; LUCID is the name of the full pipeline built on it.
 
 The project runs entirely through Python entry points. All OSIE, DIEM, MIT and encoder code uses **one architecture**, `gazelnn.model.GazeLLNArch`, with input and output CoordConv enabled. The shared code lives in the [`gazelnn/`](gazelnn/) package (model, KL-DTW loss, metrics, preprocessing, paths, provenance); `diem/`, `encoder/` and `baselines/` are the pipeline stages. See [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md) for the layout.
 
